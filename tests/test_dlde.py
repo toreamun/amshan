@@ -536,9 +536,6 @@ def test_p1_readout_with_zero_checksum_and_other_crc_is_invalid() -> None:
     assert not readout.is_valid
 
 
-@pytest.mark.xfail(
-    reason="an empty readout raises IndexError", strict=True, raises=IndexError
-)
 @pytest.mark.parametrize("readout", [b"", b" \r\n"], ids=["empty", "whitespace"])
 def test_empty_p1_readout_raises_value_error(readout: bytes) -> None:
     with pytest.raises(ValueError, match="start with '/'"):

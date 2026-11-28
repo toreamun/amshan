@@ -138,7 +138,7 @@ class DataReadout(MeterMessageBase):
     def __init__(self, readout: bytes) -> None:
         """Initialize DataReadout."""
         self._readout = readout.lstrip()
-        if self._readout[0] != START_CHARACTER_HEX:
+        if not self._readout or self._readout[0] != START_CHARACTER_HEX:
             raise ValueError("Readout must start with '/' character")
 
         self._end_pos = self._readout.find(END_CHARACTER_HEX)
