@@ -225,8 +225,8 @@ class DataReadout(MeterMessageBase):
         return [line for line in data.decode("ascii").splitlines() if len(line.strip())]
 
     def __str__(self) -> str:
-        """Return readout as text."""
-        return self._readout.decode("ascii")
+        """Return readout as text (non-ASCII bytes as escapes, e.g. \\xff)."""
+        return self._readout.decode("ascii", errors="backslashreplace")
 
     def __repr__(self) -> str:
         """Return the “official” string representation."""

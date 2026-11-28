@@ -523,11 +523,6 @@ def test_p1_readout_with_bad_end_line_is_invalid(readout: bytes) -> None:
     assert not dlde.DataReadout(readout).is_valid
 
 
-@pytest.mark.xfail(
-    reason="str() raises on non-ASCII bytes in a P1 readout",
-    strict=True,
-    raises=UnicodeDecodeError,
-)
 def test_p1_readout_with_non_ascii_byte_has_text() -> None:
     readout = dlde.DataReadout(p1_with_end_line(b"!0000", data_line=b"1-0:1.7.0(\xff)"))
 
