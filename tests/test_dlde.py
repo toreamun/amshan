@@ -488,7 +488,6 @@ class TestDecode:
         assert decoded == expected
 
 
-@pytest.mark.xfail(reason="byte 0x80 in P1 data is not rejected", strict=True)
 def test_p1_readout_with_non_ascii_byte_is_invalid() -> None:
     """Data bytes >= 0x80 are invalid in a P1 readout, even with a correct CRC."""
     body = b"/ABC5TEST\r\n\r\n1-0:1.7.0(01.000*kW)\x80\r\n!"
