@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from han import meter_connection
-from han.dlde import ModeDReader
+from han.dlde import DataReadout, ModeDReader
 from han.hdlc import HdlcFrameReader
 from han.meter_connection import (
     ConnectionManager,
@@ -399,3 +399,65 @@ async def test_connection_manager_close_stops_connect_task(phase: str) -> None:
     finally:
         tasks[0].cancel()
         await asyncio.gather(tasks[0], return_exceptions=True)
+
+
+# A register value with the bytes "/" (P1 start character), 0xFF and line feed.
+INFORMATION_LIKE_P1_START = frames.data_notification(
+    frames.aidon_list(
+        frames.aidon_register(
+            "1.0.1.8.0.255", frames.double_long_unsigned(0x2FFF0A00), 0, 30
+        )
+    )
+)
+FRAME_LIKE_P1_START = frames.hdlc_frame(INFORMATION_LIKE_P1_START)
+
+P1_GOOD = frames.p1_readout("LGF5E360", ["1-0:1.7.0(00.123*kW)"])
+P1_BAD_END_LINE = P1_GOOD[: P1_GOOD.index(b"!")] + b"!12G4\r\n"
+
+
+def drain(queue: asyncio.Queue[Any]) -> list[Any]:
+    return [queue.get_nowait() for _ in range(queue.qsize())]
+
+
+def hdlc_and_p1_readers() -> list[Any]:
+    return [HdlcFrameReader(use_octet_stuffing=False), ModeDReader()]
+
+
+@pytest.mark.xfail(
+    reason="P1 reader candidate raises UnicodeDecodeError on HDLC bytes before a reader is selected",
+    strict=True,
+    raises=UnicodeDecodeError,
+)
+async def test_hdlc_frame_with_p1_start_character_in_chunks_is_queued() -> None:
+    # Until the first frame is complete, every reader candidate gets the bytes.
+    start = FRAME_LIKE_P1_START.index(b"\x2f\xff\x0a")
+    assert b"\x2f" not in FRAME_LIKE_P1_START[:start], "test setup"
+    queue: asyncio.Queue[Any] = asyncio.Queue()
+    protocol = SmartMeterMessageProtocol(queue, hdlc_and_p1_readers())
+
+    protocol.data_received(FRAME_LIKE_P1_START[:-4])
+    protocol.data_received(FRAME_LIKE_P1_START[-4:])
+    protocol.data_received(FRAME)
+
+    assert [m.payload for m in drain(queue)] == [INFORMATION_LIKE_P1_START, INFORMATION]
+
+
+@pytest.mark.xfail(
+    reason="is_valid raises out of data_received when the P1 end line is not a hex checksum",
+    strict=True,
+    raises=ValueError,
+)
+@pytest.mark.parametrize(
+    "preceding", [b"", P1_GOOD], ids=["before-reader-selected", "reader-selected"]
+)
+async def test_p1_readout_with_bad_end_line_does_not_stop_other_readouts(
+    preceding: bytes,
+) -> None:
+    queue: asyncio.Queue[bytes] = asyncio.Queue()
+    protocol = SmartMeterMessagePayloadProtocol(queue, hdlc_and_p1_readers())
+    protocol.data_received(preceding)
+    drain(queue)
+
+    protocol.data_received(P1_BAD_END_LINE + P1_GOOD)
+
+    assert drain(queue) == [DataReadout(P1_GOOD).payload]
