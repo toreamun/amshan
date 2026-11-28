@@ -529,6 +529,25 @@ def test_p1_readout_with_non_ascii_byte_has_text() -> None:
     assert repr(readout) == str(readout)
 
 
+@pytest.mark.xfail(
+    reason="an explicit zero checksum turns off the CRC check", strict=True
+)
+def test_p1_readout_with_zero_checksum_and_other_crc_is_invalid() -> None:
+    readout = dlde.DataReadout(p1_with_end_line(b"!0000"))
+    assert readout.expected_checksum == 0
+
+    assert not readout.is_valid
+
+
+@pytest.mark.xfail(
+    reason="an empty readout raises IndexError", strict=True, raises=IndexError
+)
+@pytest.mark.parametrize("readout", [b"", b" \r\n"], ids=["empty", "whitespace"])
+def test_empty_p1_readout_raises_value_error(readout: bytes) -> None:
+    with pytest.raises(ValueError, match="start with '/'"):
+        dlde.DataReadout(readout)
+
+
 def p1_power(kw: float) -> bytes:
     return frames.p1_readout("LGF5E360", [f"1-0:1.7.0({kw:06.3f}*kW)"])
 
