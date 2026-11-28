@@ -508,6 +508,42 @@ def test_p1_readout_with_invalid_identification_line_is_invalid() -> None:
     assert not dlde.DataReadout(readout).is_valid
 
 
+def p1_with_end_line(
+    end_line: bytes, data_line: bytes = b"1-0:1.7.0(00.123*kW)"
+) -> bytes:
+    return b"/ABC5TEST\r\n\r\n" + data_line + b"\r\n" + end_line + b"\r\n"
+
+
+@pytest.mark.xfail(
+    reason="is_valid raises when the text after the first '!' is not a hex checksum",
+    strict=True,
+    raises=ValueError,
+)
+@pytest.mark.parametrize(
+    "readout",
+    [
+        p1_with_end_line(b"!12G4"),
+        p1_with_end_line(b"!\xffBCD"),
+        p1_with_end_line(b"!C79B", data_line=b"1-0:1.7.0(00!123*kW)"),
+    ],
+    ids=["non-hex-digit", "non-ascii", "end-character-in-data"],
+)
+def test_p1_readout_with_bad_end_line_is_invalid(readout: bytes) -> None:
+    assert not dlde.DataReadout(readout).is_valid
+
+
+@pytest.mark.xfail(
+    reason="str() raises on non-ASCII bytes in a P1 readout",
+    strict=True,
+    raises=UnicodeDecodeError,
+)
+def test_p1_readout_with_non_ascii_byte_has_text() -> None:
+    readout = dlde.DataReadout(p1_with_end_line(b"!0000", data_line=b"1-0:1.7.0(\xff)"))
+
+    assert "1-0:1.7.0(\\xff)" in str(readout)
+    assert repr(readout) == str(readout)
+
+
 def p1_power(kw: float) -> bytes:
     return frames.p1_readout("LGF5E360", [f"1-0:1.7.0({kw:06.3f}*kW)"])
 
