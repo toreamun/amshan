@@ -1,4 +1,22 @@
-"""Direct Local Data Exchange of Energy Meters (IEC 62056-21) module."""
+"""
+Read and decode P1 readouts (IEC 62056-21 mode D telegrams).
+
+A meter with a P1 port sends readouts as ASCII text at a fixed interval (every ten
+seconds in DSMR P1 4.2.2, 5)::
+
+    /XXX5Identification CR LF
+    CR LF
+    data lines CR LF
+    !CRC CR LF
+
+DSMR bases the protocol on protocol mode D in IEC 62056-21 (DSMR P1 4.2.2, 5), and
+documents its exceptions: for example the transfer speed does not conform to mode D
+(5.1), and the end line has a CRC (5.2). Meters do not all send exactly the same
+format, so the reader and decoder are lenient: a readout without CRC is accepted,
+and data lines without address or value are skipped.
+
+See docs/references.md for the documents referred to.
+"""
 
 from __future__ import annotations
 
@@ -15,6 +33,7 @@ from han.obis import Obis
 
 _LOGGER = logging.getLogger(__name__)
 
+# A readout starts with "/" (the identification line) and its last line starts with "!".
 START_CHARACTER_HEX = 0x2F
 END_CHARACTER_HEX = 0x21
 LF_CHARACTER = 0x0A
@@ -23,6 +42,9 @@ LF_CHARACTER = 0x0A
 MAX_BUFFER_LENGTH = 8191
 
 
+# Identification line: "/", the manufacturer's three letter FLAG ID, a digit (5 in
+# DSMR P1 4.2.2, 5.2), optional backslash sequences, and up to 16 characters chosen
+# by the manufacturer. Example from DSMR P1 4.2.2, 5.13: "/ISk5\2MT382-1000".
 _ident_pattern: Pattern[str] = regex_compile(
     r"^\/(?P<MANID>[A-Z][A-Z][a-zA-Z])(?P<BAUDID>\d)((\\\w)*)(?P<ID>[ -~]{1,16})?(\r\n)?$"
 )
@@ -228,6 +250,9 @@ class DataReadout(MeterMessageBase):
         return str(self)
 
     def _calculate_crc16(self) -> int:
+        # CRC16 over the readout from "/" up to and including "!", least significant
+        # bit first and without XOR in or out (DSMR P1 4.2.2, 5.2). This is the
+        # algorithm known as CRC-16/ARC.
         buf = self._readout[0 : self._end_pos + 1]
         crc = 0x0000
         for byte in buf:
@@ -341,8 +366,9 @@ class _ReaderBuffer:
 
 def _parse_p1_datetime(value: str) -> datetime:
     """Parse P1 date time string to datetime."""
-    # P1 time is local time with an S/W (summer/winter) suffix; the suffix is ignored and
-    # a naive datetime is returned.
+    # P1 time is local time as YYMMDDhhmmss with an S (DST active) or W (DST not
+    # active) suffix (DSMR P1 4.2.2, 5.4). The suffix is ignored and a naive
+    # datetime is returned.
     return datetime(  # noqa: DTZ001 - naive by design, see above
         2000 + int(value[0:2]),
         int(value[2:4]),
@@ -375,6 +401,9 @@ def _decode_parsed(
     decoded: dict[str, str | int | float | datetime] = {}
 
     for item in parsed:
+        # Lines with several values, like the power failure log
+        # 1-0:99.97.0(2)(0-0:96.7.19)(TST)(value*s)... or a gas reading with its time
+        # stamp (DSMR P1 4.2.2, 5.10 and 5.11), are not decoded.
         if len(item.values) == 1:
             obis = Obis.from_string(item.address)
 
