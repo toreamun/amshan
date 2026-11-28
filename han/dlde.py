@@ -173,7 +173,7 @@ class DataReadout(MeterMessageBase):
         except ValueError as ex:
             _LOGGER.debug("Invalid end or ident line: %s", ex)
             return False
-        if expected_checksum and self._calculated_crc != expected_checksum:
+        if expected_checksum is not None and self._calculated_crc != expected_checksum:
             _LOGGER.debug(
                 "Expected cheksum is 0x%x, but calculated is 0x%x",
                 expected_checksum,
