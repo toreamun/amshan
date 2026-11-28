@@ -583,18 +583,35 @@ def test_reader_skips_non_ascii_start_line() -> None:
 
 PARSE_LINE_IN_CHILD = """
 import sys, threading
+
+try:
+    import resource
+except ImportError:
+    pass  # no memory limit on Windows; the time limit still applies
+else:
+    limit = 1024**3
+    _, hard = resource.getrlimit(resource.RLIMIT_AS)
+    if hard != resource.RLIM_INFINITY:
+        limit = min(limit, hard)
+    resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+
 from han import dlde
+
+outcome = []
 
 def parse():
     try:
         dlde.parse_p1_readout_content(sys.argv[1].encode())
+        outcome.append("parsed")
     except ValueError:
-        pass  # rejecting the line is also a valid fix
+        outcome.append("rejected")
 
 worker = threading.Thread(target=parse, daemon=True)
 worker.start()
 worker.join(2)
-sys.exit(3 if worker.is_alive() else 0)
+if not outcome:
+    sys.exit(3)  # not finished: endless loop, out of memory or another exception
+print(outcome[0])
 """
 
 
@@ -609,7 +626,8 @@ sys.exit(3 if worker.is_alive() else 0)
     ids=["trailing-space", "no-close"],
 )
 def test_parse_line_with_trailing_text_terminates(line: str) -> None:
-    # Run in a subprocess: the endless loop also grows memory and cannot be interrupted.
+    # Run in a subprocess with a memory limit: the endless loop grows memory without
+    # bound and cannot be interrupted.
     # The parse timeout starts after imports, so slow interpreter startup does not matter.
     result = subprocess.run(  # noqa: S603 - runs sys.executable with test-defined code and arguments
         [sys.executable, "-c", PARSE_LINE_IN_CHILD, line],
