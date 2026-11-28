@@ -596,6 +596,151 @@ def test_reader_recovers_after_buffer_overflow() -> None:
     assert [r.as_bytes for r in readouts if r.is_valid] == [p1_power(2)]
 
 
+def big_p1_readout(n: int) -> bytes:
+    lines = [f"1-0:{i}.7.0({n:06.3f}*kW)" for i in range(1, 30)]
+    return frames.p1_readout("LGF5E360", lines)
+
+
+def valid_bytes(readouts: list[dlde.DataReadout]) -> list[bytes]:
+    return [r.as_bytes for r in readouts if r.is_valid]
+
+
+def read_in_chunks(reader: ModeDReader, data: bytes, size: int) -> list[bytes]:
+    return [
+        b
+        for i in range(0, len(data), size)
+        for b in valid_bytes(reader.read(data[i : i + size]))
+    ]
+
+
+@pytest.mark.xfail(reason="read bytes count toward the buffer limit", strict=True)
+@pytest.mark.parametrize("size", [256, 1000, 4000])
+def test_reader_keeps_all_readouts_in_dense_stream(size: int) -> None:
+    readouts = [big_p1_readout(n) for n in range(30)]
+
+    assert read_in_chunks(ModeDReader(), b"".join(readouts), size) == readouts
+
+
+@pytest.mark.xfail(reason="noise before '/' is only trimmed per chunk", strict=True)
+@pytest.mark.parametrize("size", [1, 30, 10_000])
+def test_reader_finds_ident_line_after_noise_on_same_line(size: int) -> None:
+    readouts = [p1_power(1), p1_power(2), p1_power(3)]
+    stream = readouts[0] + b"\xff\xff" + readouts[1] + b"\x00no/ise/" + readouts[2]
+
+    assert read_in_chunks(ModeDReader(), stream, size) == readouts
+
+
+@pytest.mark.xfail(reason="buffers are not bounded", strict=True)
+@pytest.mark.parametrize(
+    ("first", "repeated"),
+    [
+        (IDENT + CRLF, LINE_WITH_UNIT * 30),
+        (b"", b"/" + b"x" * 99),
+        (b"", b"/ABC5" + b"\\a" * 5000 + CRLF),
+    ],
+    ids=[
+        "readout without end line",
+        "start character without line feed",
+        "long identification line",
+    ],
+)
+def test_reader_buffers_are_bounded(first: bytes, repeated: bytes) -> None:
+    reader = ModeDReader()
+    reader.read(first)
+    for _ in range(1000):
+        reader.read(repeated)
+
+    assert len(reader._buffer) <= dlde.MAX_BUFFER_LENGTH
+    assert len(reader._raw_data) <= dlde.MAX_BUFFER_LENGTH
+
+
+def p1_readout_of_length(length: int) -> bytes:
+    def readout(text_length: int) -> bytes:
+        return frames.p1_readout("LGF5E360", [f"0-0:96.13.0({'A' * text_length})"])
+
+    return readout(length - len(readout(0)))
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        0,
+        pytest.param(
+            1,
+            marks=pytest.mark.xfail(
+                reason="the end line is added past the limit", strict=True
+            ),
+        ),
+    ],
+)
+def test_reader_discards_readout_over_the_limit(over: int) -> None:
+    reader = ModeDReader()
+    readout = p1_readout_of_length(dlde.MAX_BUFFER_LENGTH + over)
+
+    readouts = reader.read(readout)
+
+    assert valid_bytes(readouts) == ([] if over else [readout])
+    assert reader.is_in_hunt_mode
+
+
+@pytest.mark.xfail(
+    reason="a too long readout line is discarded with what follows it", strict=True
+)
+@pytest.mark.parametrize("split_before_line_feed", [False, True])
+def test_reader_finds_readout_after_too_long_line(
+    split_before_line_feed: bool,
+) -> None:
+    reader = ModeDReader()
+    readout = p1_power(2)
+    stream = IDENT + CRLF + b"x" * (dlde.MAX_BUFFER_LENGTH + 10) + readout
+    split = len(stream) - len(readout) + readout.index(b"\n")
+    if not split_before_line_feed:
+        split = len(stream)
+
+    readouts = reader.read(stream[:split]) + reader.read(stream[split:])
+
+    assert valid_bytes(readouts) == [readout]
+
+
+def test_reader_keeps_start_character_in_data_line() -> None:
+    readout = frames.p1_readout("LGF5E360", ["0-0:96.13.0(x/ABC5y)"])
+
+    assert valid_bytes(ModeDReader().read(readout)) == [readout]
+
+
+def test_reader_keeps_ident_line_after_long_noise_without_line_feed() -> None:
+    reader = ModeDReader()
+    readout = p1_power(1)
+
+    assert reader.read(b"x" * (dlde.MAX_BUFFER_LENGTH + 100) + readout[:5]) == []
+    assert valid_bytes(reader.read(readout[5:])) == [readout]
+
+
+def test_reader_keeps_ident_line_with_start_character_after_long_noise() -> None:
+    reader = ModeDReader()
+    readout = frames.p1_readout("ABC5A/B", ["1-0:1.7.0(00.123*kW)"])
+    split = readout.index(b"\r\n")
+
+    reader.read(b"x" * (dlde.MAX_BUFFER_LENGTH + 100) + readout[:split])
+
+    assert valid_bytes(reader.read(readout[split:])) == [readout]
+
+
+@pytest.mark.xfail(reason="the first '!' is taken as the end line", strict=True)
+def test_p1_readout_with_end_character_in_ident_line_is_valid() -> None:
+    readout = frames.p1_readout("ABC5A!B", ["1-0:1.7.0(00.123*kW)"])
+
+    assert dlde.DataReadout(readout).is_valid
+
+
+@pytest.mark.xfail(reason="a checksum of any length is accepted", strict=True)
+def test_p1_readout_with_checksum_longer_than_four_digits_is_invalid() -> None:
+    readout = p1_power(1)
+    end = readout.rindex(b"!") + 1
+
+    assert not dlde.DataReadout(readout[:end] + b"0" + readout[end:]).is_valid
+
+
 def test_decode_ignores_lines_with_multiple_values() -> None:
     """Multi value lines (like DSMR gas readings with timestamp) are not decoded."""
     decoded = dlde.decode_p1_readout_content(
