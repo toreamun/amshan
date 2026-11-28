@@ -616,17 +616,16 @@ print(outcome[0])
 """
 
 
-@pytest.mark.xfail(
-    reason="P1 parser loops forever on text after ')' or a missing ')'",
-    strict=True,
-    raises=AssertionError,
-)
 @pytest.mark.parametrize(
-    "line",
-    ["1-0:1.7.0(01.000*kW) ", "1-0:1.7.0(01.0"],
-    ids=["trailing-space", "no-close"],
+    ("line", "outcome"),
+    [
+        ("1-0:1.7.0(01.000*kW) ", "parsed"),
+        ("1-0:1.7.0(01.0", "rejected"),
+        ("1-0:1.7.0(01.000*kW)x", "rejected"),
+    ],
+    ids=["trailing-space", "no-close", "trailing-text"],
 )
-def test_parse_line_with_trailing_text_terminates(line: str) -> None:
+def test_parse_line_with_trailing_text_terminates(line: str, outcome: str) -> None:
     # Run in a subprocess with a memory limit: the endless loop grows memory without
     # bound and cannot be interrupted.
     # The parse timeout starts after imports, so slow interpreter startup does not matter.
@@ -638,13 +637,9 @@ def test_parse_line_with_trailing_text_terminates(line: str) -> None:
     )
 
     assert result.returncode == 0, result.stderr.decode()
+    assert result.stdout.decode().strip() == outcome
 
 
-@pytest.mark.xfail(
-    reason="P1 line with text after ')' that ends in ')' gives a data set without address",
-    strict=True,
-    raises=TypeError,
-)
 @pytest.mark.parametrize(
     "line",
     ["1-0:1.7.0(01.000*kW)x)", "1-0:0.2.0((XY01))"],
@@ -656,7 +651,12 @@ def test_decode_line_ending_in_extra_close_does_not_raise(line: str) -> None:
     readout = DataReadout(frames.p1_readout("LGF5E360", ["1-0:1.7.0(00.500*kW)", line]))
     assert readout.is_valid
 
-    decoded = AutoDecoder().decode_message(readout)
+    assert AutoDecoder().decode_message(readout) is None
 
-    # Rejecting the readout (None) is also a valid fix.
-    assert decoded is None or decoded["active_power_import"] == 500
+
+def test_parse_strips_whitespace_and_skips_lines_without_address_or_value() -> None:
+    data_sets = parse_p1_readout_content(b" 1-0:1.7.0(00.500*kW)\t\r\n(1)\r\nabc\r\n")
+
+    assert [(d.address, d.values[0].value) for d in data_sets] == [
+        ("1-0:1.7.0", "00.500")
+    ]

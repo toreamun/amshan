@@ -72,44 +72,28 @@ class DataSet:
     def parse_data_block(cls, data: str) -> list[DataSet]:
         """Parse data set line into list of data set."""
 
-        def get_address_and_values(
-            line: str, from_pos: int
-        ) -> tuple[int, str | None, list[DataSetValue]]:
-            address = None
-            values: list[DataSetValue] = []
-
-            address_end = line.find("(", from_pos)
-            if address_end > from_pos:
-                address = line[from_pos:address_end]
-                from_pos = address_end
-
-            while from_pos > 0:
-                value_end_pos = line.find(")", from_pos)
-                values.append(DataSetValue.parse(line[from_pos + 1 : value_end_pos]))
-                from_pos = value_end_pos + 1
-
-                if from_pos == len(line):  # end of line
-                    from_pos = -1
-                    break
-
-                if line[from_pos] != "(":  # end of address element(s)
-                    break
-
-            return (from_pos if values else -1, address, values)
-
         items: list[DataSet] = []
-        lines = [line for line in data.splitlines() if len(line.strip())]
-        for data_line in lines:
-            position = 0
-            while position > -1:
-                position, address, values = get_address_and_values(data_line, position)
-                if values:
-                    # Known bug: address is None when text follows a ")" with no "(" after
-                    # it. Then this loop never ends (xfail tested in
-                    # test_parse_line_with_trailing_text_terminates), or, if the line ends
-                    # in ")", a data set without address is returned, and decoding it
-                    # raises TypeError.
-                    items.append(cls(address, values))  # type: ignore[arg-type]
+        for data_line in data.splitlines():
+            line = data_line.strip()
+            pos = 0
+            while pos < len(line):
+                address_end = line.find("(", pos)
+                if pos == 0 and address_end <= 0:
+                    break  # no address or no value: the line is skipped, as before
+                if address_end == -1:
+                    msg = f"Text after the last value in data line: {line!r}"
+                    raise ValueError(msg)
+                address = line[pos:address_end]
+                values: list[DataSetValue] = []
+                pos = address_end
+                while pos < len(line) and line[pos] == "(":
+                    value_end = line.find(")", pos)
+                    if value_end == -1:
+                        msg = f"Missing ')' in data line: {line!r}"
+                        raise ValueError(msg)
+                    values.append(DataSetValue.parse(line[pos + 1 : value_end]))
+                    pos = value_end + 1
+                items.append(cls(address, values))
 
         return items
 

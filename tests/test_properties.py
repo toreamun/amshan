@@ -134,9 +134,6 @@ def test_p1_reader_never_raises_on_noise(data: bytes, cuts: list[int]) -> None:
 
 @given(data=st.binary(max_size=600))
 def test_autodecoder_never_raises_on_noise(data: bytes) -> None:
-    # Known bug: ASCII with "(" can make the P1 parser loop forever;
-    # xfail tested in test_dlde.py::test_parse_line_with_trailing_text_terminates.
-    assume(not (data.isascii() and b"(" in data))
     decoded = AutoDecoder().decode_message_payload(data)
 
     assert decoded is None or isinstance(decoded, dict)
