@@ -7,6 +7,7 @@ from datetime import datetime
 import pytest
 
 from han import dlde
+from han.autodecoder import AutoDecoder
 from han.dlde import (
     DataReadout,
     DataSet,
@@ -637,3 +638,25 @@ def test_parse_line_with_trailing_text_terminates(line: str) -> None:
     )
 
     assert result.returncode == 0, result.stderr.decode()
+
+
+@pytest.mark.xfail(
+    reason="P1 line with text after ')' that ends in ')' gives a data set without address",
+    strict=True,
+    raises=TypeError,
+)
+@pytest.mark.parametrize(
+    "line",
+    ["1-0:1.7.0(01.000*kW)x)", "1-0:0.2.0((XY01))"],
+    ids=["text-then-close", "nested-parentheses"],
+)
+def test_decode_line_ending_in_extra_close_does_not_raise(line: str) -> None:
+    # A meter type in Sweden sends nested parentheses in every readout (the value here
+    # is made up). The readout has a correct CRC and is valid.
+    readout = DataReadout(frames.p1_readout("LGF5E360", ["1-0:1.7.0(00.500*kW)", line]))
+    assert readout.is_valid
+
+    decoded = AutoDecoder().decode_message(readout)
+
+    # Rejecting the readout (None) is also a valid fix.
+    assert decoded is None or decoded["active_power_import"] == 500
