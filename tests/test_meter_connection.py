@@ -442,11 +442,6 @@ async def test_hdlc_frame_with_p1_start_character_in_chunks_is_queued() -> None:
     assert [m.payload for m in drain(queue)] == [INFORMATION_LIKE_P1_START, INFORMATION]
 
 
-@pytest.mark.xfail(
-    reason="is_valid raises out of data_received when the P1 end line is not a hex checksum",
-    strict=True,
-    raises=ValueError,
-)
 @pytest.mark.parametrize(
     "preceding", [b"", P1_GOOD], ids=["before-reader-selected", "reader-selected"]
 )

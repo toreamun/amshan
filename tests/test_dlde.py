@@ -497,10 +497,6 @@ def test_p1_readout_with_non_ascii_byte_is_invalid() -> None:
     assert not dlde.DataReadout(readout).is_valid
 
 
-@pytest.mark.xfail(
-    reason="DataReadout.is_valid raises on an invalid identification line",
-    strict=True,
-)
 def test_p1_readout_with_invalid_identification_line_is_invalid() -> None:
     body = b"/X\r\n\r\n1-0:1.7.0(01.000*kW)\r\n!"
     readout = body + f"{frames.crc16_arc(body):04X}\r\n".encode()
@@ -514,11 +510,6 @@ def p1_with_end_line(
     return b"/ABC5TEST\r\n\r\n" + data_line + b"\r\n" + end_line + b"\r\n"
 
 
-@pytest.mark.xfail(
-    reason="is_valid raises when the text after the first '!' is not a hex checksum",
-    strict=True,
-    raises=ValueError,
-)
 @pytest.mark.parametrize(
     "readout",
     [
