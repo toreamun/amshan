@@ -598,9 +598,6 @@ def test_decode_ignores_lines_with_multiple_values() -> None:
     assert decoded == {"active_power_import": 1000}
 
 
-@pytest.mark.xfail(
-    reason="reader raises on non-ASCII in a line starting with '/'", strict=True
-)
 def test_reader_skips_non_ascii_start_line() -> None:
     reader = ModeDReader()
 

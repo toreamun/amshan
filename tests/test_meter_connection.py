@@ -423,11 +423,6 @@ def hdlc_and_p1_readers() -> list[Any]:
     return [HdlcFrameReader(use_octet_stuffing=False), ModeDReader()]
 
 
-@pytest.mark.xfail(
-    reason="P1 reader candidate raises UnicodeDecodeError on HDLC bytes before a reader is selected",
-    strict=True,
-    raises=UnicodeDecodeError,
-)
 async def test_hdlc_frame_with_p1_start_character_in_chunks_is_queued() -> None:
     # Until the first frame is complete, every reader candidate gets the bytes.
     start = FRAME_LIKE_P1_START.index(b"\x2f\xff\x0a")

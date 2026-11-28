@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import re
-
 import pytest
 from hypothesis import assume, given
 from hypothesis import strategies as st
@@ -125,10 +123,6 @@ p1_noise = st.lists(
 
 @given(data=p1_noise, cuts=st.lists(st.integers(min_value=0), max_size=10))
 def test_p1_reader_never_raises_on_noise(data: bytes, cuts: list[int]) -> None:
-    # Known bug: non-ASCII on a line starting with "/" makes the reader raise;
-    # xfail tested in test_dlde.py::test_reader_skips_non_ascii_start_line.
-    assume(not re.search(rb"/[^\n]*[\x80-\xff]", data))
-
     read_all(dlde.ModeDReader(), split(data, cuts))
 
 
