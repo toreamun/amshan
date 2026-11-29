@@ -78,7 +78,9 @@ def _normalize_parsed_items(
         if isinstance(measure.content, str):
             dictionary[element_name] = measure.content
         elif hasattr(measure.content, "datetime"):
-            dictionary[element_name] = measure.content.datetime
+            # A date-time that is not a point in time (a part not specified) is left out.
+            if measure.content.datetime is not None:
+                dictionary[element_name] = measure.content.datetime
         else:
             dictionary[element_name] = (
                 measure.content.unscaled_value

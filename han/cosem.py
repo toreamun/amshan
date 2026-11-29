@@ -11,11 +11,12 @@ Each value starts with a tag giving its data type (Blue Book Ed. 13, 4.1.5, tabl
 A date-time is twelve octets: year, month, day of month, day of week, hour, minute,
 second, hundredths, the deviation in minutes from local time to UTC (UTC is local
 time plus the deviation, so CET is -60), and the clock status. 0xFF (0xFFFF for the
-year, 0x8000 for the deviation) means "not specified" (Blue Book Ed. 13, 4.1.6.1).
-Here hundredths, deviation and clock status may be not specified; hour, minute and
-second are read as None when not specified, but such a date-time cannot be converted
-yet. A register value has a scaler, the power of ten to multiply by, and a unit (Blue
-Book Ed. 13, 4.3.2).
+year, 0x8000 for the deviation) means "not specified" (Blue Book Ed. 13, 4.1.6.1), and
+is read as None. A date-time with year, month, day, hour, minute or second not
+specified, or with the special values for daylight saving and the last days of the
+month, describes repeated dates rather than a point in time; its datetime is None.
+A register value has a scaler, the power of ten to multiply by, and a unit (Blue Book
+Ed. 13, 4.3.2).
 
 Not all data types are supported; see ``CommonDataTypes``.
 
@@ -94,10 +95,14 @@ OctedStringText = construct.FocusedSeq(
     "value" / construct.PaddedString(construct.this.length, "ASCII"),
 )
 
-# COSEM date and time: 0xFF in an optional byte field (hour, minute, second, hundredths,
-# clock status) and a deviation of -0x8000 mean «not specified».
+# COSEM date and time (Blue Book Ed. 13, 4.1.6.1): 0xFF in a one-octet part, 0xFFFF in
+# the year and -0x8000 in the deviation mean "not specified".
 NOT_SPECIFIED = 0xFF
+YEAR_NOT_SPECIFIED = 0xFFFF
 DEVIATION_NOT_SPECIFIED = -0x8000
+# Special values: month 0xFD daylight saving end and 0xFE daylight saving begin; day of
+# month 0xFD the second last and 0xFE the last day of the month.
+_SPECIAL_MONTHS_AND_DAYS = (0xFD, 0xFE)
 
 ObisCode = construct.ExprAdapter(
     construct.Int8ub[6],
@@ -105,29 +110,75 @@ ObisCode = construct.ExprAdapter(
     encoder=lambda obj, _ctx: [int(part) for part in obj.split(".")],
 )
 
-OptionalDateTimeByte = construct.ExprAdapter(
-    construct.Int8ub,
-    decoder=lambda obj, _ctx: obj if obj != NOT_SPECIFIED else None,
-    encoder=lambda obj, _ctx: obj if obj is not None else NOT_SPECIFIED,
-)
+
+def _optional(subcon: Any, not_specified: int) -> Any:
+    """Read the value not_specified as None."""
+    return construct.ExprAdapter(
+        subcon,
+        decoder=lambda obj, _ctx: obj if obj != not_specified else None,
+        encoder=lambda obj, _ctx: obj if obj is not None else not_specified,
+    )
+
+
+OptionalDateTimeByte = _optional(construct.Int8ub, NOT_SPECIFIED)
+
+
+def _allowed(value: int | None, low: int, high: int, *special: int) -> bool:
+    return value is None or low <= value <= high or value in special
+
+
+def _in_range(ctx: construct.Container) -> bool:
+    """Return whether every part of a date-time is in the range of 4.1.6.1."""
+    return (
+        _allowed(ctx.month, 1, 12, *_SPECIAL_MONTHS_AND_DAYS)
+        and _allowed(ctx.day_of_month, 1, 31, *_SPECIAL_MONTHS_AND_DAYS)
+        and _allowed(ctx.day_of_week, 1, 7)
+        and _allowed(ctx.hour, 0, 23)
+        and _allowed(ctx.minute, 0, 59)
+        and _allowed(ctx.second, 0, 59)
+        and _allowed(ctx.hundredths_of_second, 0, 99)
+        and _allowed(ctx.deviation, -720, 720)
+    )
+
+
+def _to_datetime(ctx: construct.Container) -> datetime.datetime | None:
+    """Return the point in time of a date-time, or None when it is not one.
+
+    Raise ValueError for a date that does not exist, such as 30 February.
+    """
+    parts = (ctx.year, ctx.month, ctx.day_of_month, ctx.hour, ctx.minute, ctx.second)
+    if any(part is None for part in parts) or (
+        ctx.month in _SPECIAL_MONTHS_AND_DAYS
+        or ctx.day_of_month in _SPECIAL_MONTHS_AND_DAYS
+    ):
+        return None
+    return datetime.datetime(
+        ctx.year,
+        ctx.month,
+        ctx.day_of_month,
+        ctx.hour,
+        ctx.minute,
+        ctx.second,
+        ctx.hundredths_of_second * 10000 if ctx.hundredths_of_second is not None else 0,
+        datetime.timezone(datetime.timedelta(minutes=-ctx.deviation))
+        if ctx.deviation is not None
+        else None,
+    )
+
 
 # Blue Book Ed. 13, 4.1.6.1 (Date and time formats)
 DateTime = construct.Struct(
     construct.Const(0x0C, construct.Int8ub),  # expect length 12
-    "year" / construct.Int16ub,
-    "month" / construct.Int8ub,
-    "day_of_month" / construct.Int8ub,
-    "day_of_week" / construct.Int8ub,
+    "year" / _optional(construct.Int16ub, YEAR_NOT_SPECIFIED),
+    "month" / OptionalDateTimeByte,
+    "day_of_month" / OptionalDateTimeByte,
+    "day_of_week" / OptionalDateTimeByte,
     "hour" / OptionalDateTimeByte,
     "minute" / OptionalDateTimeByte,
     "second" / OptionalDateTimeByte,
     "hundredths_of_second" / OptionalDateTimeByte,
     "deviation"
-    / construct.ExprAdapter(
-        construct.Int16sb,
-        decoder=lambda obj, _ctx: obj if obj != DEVIATION_NOT_SPECIFIED else None,
-        encoder=lambda obj, _ctx: obj if obj is not None else DEVIATION_NOT_SPECIFIED,
-    )
+    / _optional(construct.Int16sb, DEVIATION_NOT_SPECIFIED)
     * ("Range -720...+720 in minutes of local time to UTC. 0x8000 = not specified"),
     "clock_status_byte" / construct.Peek(construct.Int8ub),
     # Bit 0 (least significant) is "invalid value" and bit 7 "daylight saving active"
@@ -171,24 +222,12 @@ DateTime = construct.Struct(
         ),
     ),
     construct.If(construct.this.clock_status_byte == NOT_SPECIFIED, construct.Int8ub),
-    "datetime"
-    / construct.Computed(
-        lambda ctx: datetime.datetime(
-            ctx.year,
-            ctx.month,
-            ctx.day_of_month,
-            ctx.hour,
-            ctx.minute,
-            ctx.second,
-            ctx.hundredths_of_second * 10000
-            if ctx.hundredths_of_second is not None
-            else 0,
-            datetime.timezone(datetime.timedelta(minutes=ctx.deviation * -1))
-            if ctx.deviation is not None
-            else None,
-        )
-    ),
+    construct.Check(_in_range),
+    # None when a part is not specified or is one of the special months and days: such a
+    # date-time is a pattern (for repeated dates), not a point in time.
+    "datetime" / construct.Computed(_to_datetime),
 )
+
 
 NullData: construct.Struct = construct.Struct(
     "_null_peek" / construct.Peek(CommonDataTypes),

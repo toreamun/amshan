@@ -237,13 +237,6 @@ def kaifa_list_3_single_phase_with_number_as_time() -> bytes:
 
 MALFORMED_PAYLOADS = [
     pytest.param(
-        frames.data_notification(
-            frames.structure(frames.double_long_unsigned(1234)),
-            cosem_date_time(second=0xFF),
-        ),
-        id="second-not-specified",
-    ),
-    pytest.param(
         kaifa_message(
             frames.double_long_unsigned(1234), frames.double_long_unsigned(1234)
         ),
@@ -280,7 +273,6 @@ def test_malformed_payload_does_not_raise(payload: bytes) -> None:
 
 # Errors in the decoders that AutoDecoder catches as unexpected.
 DECODER_ERRORS: dict[str, type[Exception]] = {
-    "second-not-specified": TypeError,
     "kaifa-no-time-in-apdu": AttributeError,
     "kaifa-null-data-value": TypeError,
     "kaifa-number-as-time": AttributeError,
@@ -508,9 +500,6 @@ def _header_with_time(date_time: bytes) -> bytes:
     return frames.LLC + b"\x0f\x00\x00\x00\x00" + date_time
 
 
-@pytest.mark.xfail(
-    reason="a date-time that is not a point in time makes the message fail", strict=True
-)
 @pytest.mark.parametrize(
     ("decoder", "message", "field"),
     [

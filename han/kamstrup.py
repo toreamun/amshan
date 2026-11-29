@@ -137,7 +137,8 @@ def _normalize_parsed_items(
         if element_name == obis_map.FIELD_METER_DATETIME or hasattr(
             measure.value, "datetime"
         ):
-            dictionary[element_name] = measure.value.datetime
+            if measure.value.datetime is not None:
+                dictionary[element_name] = measure.value.datetime
         elif isinstance(measure.value, int) and (
             scale := field_scaling.get(measure.obis)
         ):
@@ -153,7 +154,8 @@ def normalize_parsed_frame(
 ) -> dict[str, str | int | float | datetime]:
     """Convert data from meters construct structure to a dictionary with common key names."""
     dictionary = _normalize_parsed_items(frame.information.notification_body.list_items)
-    dictionary[obis_map.FIELD_METER_DATETIME] = frame.information.DateTime.datetime
+    if frame.information.DateTime.datetime is not None:
+        dictionary[obis_map.FIELD_METER_DATETIME] = frame.information.DateTime.datetime
     return dictionary
 
 
