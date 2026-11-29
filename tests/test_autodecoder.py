@@ -1219,3 +1219,16 @@ class _MessageWithoutMemory(DlmsMessage):
 def test_memory_error_reading_the_payload_is_raised() -> None:
     with pytest.raises(MemoryError):
         AutoDecoder().decode_message(_MessageWithoutMemory(b"x"))
+
+
+@pytest.mark.xfail(reason="a time the clock status calls invalid is used", strict=True)
+def test_kaifa_header_with_invalid_clock_gives_no_meter_time() -> None:
+    decoded = kaifa.decode_frame_content(
+        frames.data_notification(
+            frames.structure(frames.double_long_unsigned(1234)),
+            frames.date_time(year=2000, month=1, day=1, clock_status=0x03),
+        )
+    )
+
+    assert decoded["active_power_import"] == 1234
+    assert "meter_datetime" not in decoded
