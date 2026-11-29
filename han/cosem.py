@@ -129,22 +129,30 @@ DateTime = construct.Struct(
         encoder=lambda obj, _ctx: obj if obj is not None else DEVIATION_NOT_SPECIFIED,
     )
     * ("Range -720...+720 in minutes of local time to UTC. 0x8000 = not specified"),
-    "clock_status_byte" / construct.Peek(OptionalDateTimeByte),
+    "clock_status_byte" / construct.Peek(construct.Int8ub),
+    # Bit 0 (least significant) is "invalid value" and bit 7 "daylight saving active"
+    # (4.1.6.1). BitStruct reads the most significant bit first, so the fields are listed
+    # from bit 7 down to bit 0. 0xFF means "not specified".
     "clock_status"
     / construct.If(
-        # Known bug: always true, because OptionalDateTimeByte already decodes 0xFF to None,
-        # so a clock status of 0xFF is parsed as all flags set.
         construct.this.clock_status_byte != NOT_SPECIFIED,
-        # Known bug: 4.1.6.1 numbers the bits from bit 0 (least significant, invalid
-        # value) to bit 7 (daylight saving active), but BitStruct reads the most
-        # significant bit first, so these fields are in reverse order.
         construct.BitStruct(
-            "invalid_value"
+            "daylight_saving_active"
+            / construct.BitsInteger(1)
+            * "Flag set to true: the transmitted time contains the daylight saving deviation (summer time).",
+            construct.BitsInteger(3),
+            "invalid_clock_status"
             / construct.BitsInteger(1)
             * (
-                "Time could not be recovered after an incident. Detailed conditions are "
-                "manufacturer specific (for example after the power to the clock has been "
-                "interrupted). For a valid status, bit 0 shall not be set if bit 1 is set."
+                "This bit indicates that at least one bit of the clock status is invalid. "
+                "Some bits may be correct. The exact meaning shall be explained in the "
+                "manufacturer's documentation."
+            ),
+            "different_clock_base"
+            / construct.BitsInteger(1)
+            * (
+                "Bit is set if the basic timing information for the clock at the actual moment "
+                "is taken from a timing source different from the source specified in clock_base."
             ),
             "doubtful_value"
             / construct.BitsInteger(1)
@@ -153,23 +161,13 @@ DateTime = construct.Struct(
                 "Detailed conditions are manufacturer specific. For a valid status, bit 1 shall "
                 "not be set if bit 0 is set."
             ),
-            "different_clock_base"
+            "invalid_value"
             / construct.BitsInteger(1)
             * (
-                "Bit is set if the basic timing information for the clock at the actual moment "
-                "is taken from a timing source different from the source specified in clock_base."
+                "Time could not be recovered after an incident. Detailed conditions are "
+                "manufacturer specific (for example after the power to the clock has been "
+                "interrupted). For a valid status, bit 0 shall not be set if bit 1 is set."
             ),
-            "invalid_clock_status"
-            / construct.BitsInteger(1)
-            * (
-                "This bit indicates that at least one bit of the clock status is invalid. "
-                "Some bits may be correct. The exact meaning shall be explained in the "
-                "manufacturer's documentation."
-            ),
-            construct.BitsInteger(3),
-            "daylight_saving_active"
-            / construct.BitsInteger(1)
-            * "Flag set to true: the transmitted time contains the daylight saving deviation (summer time).",
         ),
     ),
     construct.If(construct.this.clock_status_byte == NOT_SPECIFIED, construct.Int8ub),
