@@ -623,6 +623,7 @@ def test_frame_after_a_header_with_impossible_length_is_kept() -> None:
 @pytest.mark.xfail(
     reason="a cut header completed by the next opening flag needs a timeout",
     strict=True,
+    raises=AssertionError,
 )
 def test_cut_header_completed_by_next_opening_flag() -> None:
     """The cut header lacks only its last HCS octet, which is 0x7E.
@@ -646,7 +647,7 @@ def test_flags_after_a_cut_header_do_not_cost_the_next_frame() -> None:
         b"\x7e\xa7\xff" + b"\x7e" * 50 + frame
     )
 
-    assert _valid(read) == [frame[1:-1]]
+    assert [f.as_bytes for f in read] == [frame[1:-1]]
 
 
 def test_frame_ending_with_control_escape_is_not_aborted_without_octet_stuffing() -> (
@@ -851,6 +852,11 @@ _buffer_operation = st.one_of(
     st.tuples(st.just("pop"), st.none()),
     st.tuples(st.just("trim_current"), st.none()),
     st.tuples(st.just("trim_flag"), st.none()),
+    st.tuples(st.just("unread_last"), st.none()),
+    st.tuples(
+        st.just("unread_any"),
+        st.lists(st.sampled_from([0x01, 0x7E]), max_size=3).map(bytes),
+    ),
 )
 
 
@@ -861,6 +867,7 @@ def test_reader_buffer_matches_simple_model(
     """The buffer behaves like a plain byte string with a read position."""
     buffer = hdlc._ReaderBuffer()
     unread = b""  # model: the bytes that are not read yet
+    popped = b""  # the bytes read since the last unread
 
     for operation, data in operations:
         if operation == "extend":
@@ -870,9 +877,19 @@ def test_reader_buffer_matches_simple_model(
         elif operation == "pop":
             if unread:
                 assert buffer.pop() == unread[0]
+                popped += unread[:1]
                 unread = unread[1:]
         elif operation == "trim_current":
             buffer.trim_buffer_to_current_position()
+        elif operation == "unread_last":  # putting back the octets just read
+            buffer.unread(popped[-2:])
+            unread = popped[-2:] + unread
+            popped = b""
+        elif operation == "unread_any":
+            assert data is not None
+            buffer.unread(data)
+            unread = data + unread
+            popped = b""
         else:
             buffer.skip_to_flag_or_end()
             flag = unread.find(b"\x7e")
@@ -1321,3 +1338,155 @@ def test_octets_skipped_after_a_header_given_up_are_logged(
         )
 
     assert "Skipped 40 octets" in caplog.text
+
+
+# Edges of giving up headers.
+
+_STREAMS_FOR_SPLITTING = [
+    *(_aidon_frame()[:cut] + _aidon_frame() * 2 for cut in range(2, 11)),
+    _frame_with_wrong_hcs(correct_fcs=False)[:-1] + _aidon_frame(),
+    b"\x7e\xa0\x50" + b"\x00" * 8 + _aidon_frame(),
+    b"\x7e\xa7\xff" + b"\x7e" * 50 + _aidon_frame(),
+    b"\x7e\x00\xa0\x07\x7e" + _aidon_frame(),
+]
+
+
+def _read_in_chunks(data: bytes, sizes: list[int]) -> list[tuple[bytes, bool]]:
+    reader = hdlc.HdlcFrameReader(use_octet_stuffing=False)
+    read: list[hdlc.HdlcFrame] = []
+    position = 0
+    for size in sizes:
+        read += reader.read(data[position : position + size])
+        position += size
+    read += reader.read(data[position:])
+    return [(f.as_bytes, f.is_valid) for f in read]
+
+
+@given(
+    stream=st.sampled_from(_STREAMS_FOR_SPLITTING),
+    sizes=st.lists(st.integers(min_value=1, max_value=8), max_size=60),
+)
+def test_result_does_not_depend_on_how_the_stream_is_split(
+    stream: bytes, sizes: list[int]
+) -> None:
+    assert _read_in_chunks(stream, sizes) == _read_in_chunks(stream, [])
+
+
+def test_header_given_up_across_read_calls() -> None:
+    broken = _frame_with_wrong_hcs(correct_fcs=False)
+    frame = _aidon_frame()
+    reader = hdlc.HdlcFrameReader(use_octet_stuffing=False)
+
+    assert reader.read(broken[:5]) == []
+    assert [(f.as_bytes, f.is_valid) for f in reader.read(broken[5:9])] == [
+        (broken[1:9], False)
+    ]
+    assert [(f.as_bytes, f.is_valid) for f in reader.read(broken[9:] + frame)] == [
+        (frame[1:-1], True)
+    ]
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [_frame_with_wrong_hcs(correct_fcs=False), b"\x7e\x41" + _aidon_frame()[2:]],
+    ids=["wrong hcs", "not format type 3"],
+)
+def test_octet_stuffing_does_not_give_up_headers(broken: bytes) -> None:
+    """With octet stuffing a flag ends a frame, so the header is not checked early."""
+    frame = _aidon_frame()
+
+    read = hdlc.HdlcFrameReader(use_octet_stuffing=True).read(broken + frame)
+
+    assert [(f.as_bytes, f.is_valid) for f in read] == [
+        (broken[1:-1], False),
+        (frame[1:-1], True),
+    ]
+
+
+@pytest.mark.parametrize("cut", range(2, 11))
+def test_cut_frame_gives_only_the_frames_after_it(cut: int) -> None:
+    """A cut frame took the next opening flag as header data, so it is not returned."""
+    frame = _aidon_frame()
+
+    read = hdlc.HdlcFrameReader(use_octet_stuffing=False).read(frame[:cut] + frame * 2)
+
+    assert [f.as_bytes for f in read] == [frame[1:-1]] * 2
+
+
+@pytest.mark.parametrize(
+    ("data", "expected"),
+    [
+        # length 6 is shorter than the shortest frame: noise, not returned
+        (b"\xa0\x06\x41\x03\x13\x00\x00", []),
+        # length 7 is the shortest frame: given up at its wrong FCS, returned invalid
+        (b"\xa0\x07\x41\x03\x13\x00\x00", [(b"\xa0\x07\x41\x03\x13\x00\x00", False)]),
+    ],
+    ids=["length 6", "length 7"],
+)
+def test_length_field_at_the_shortest_frame(
+    data: bytes, expected: list[tuple[bytes, bool]]
+) -> None:
+    frame = _aidon_frame()
+
+    read = hdlc.HdlcFrameReader(use_octet_stuffing=False).read(b"\x7e" + data + frame)
+
+    assert [(f.as_bytes, f.is_valid) for f in read] == [*expected, (frame[1:-1], True)]
+
+
+@pytest.mark.parametrize("source", [b"\x03", b"\x35", b"\xe9"])
+def test_shortest_frame_is_read(source: bytes) -> None:
+    """Frames of 7 octets without information field, some with 0x7E in the FCS."""
+    short = frames.hdlc_frame(b"", source=source)
+    frame = _aidon_frame()
+
+    read = hdlc.HdlcFrameReader(use_octet_stuffing=False).read(short + frame)
+
+    assert [(f.as_bytes, f.is_valid) for f in read] == [
+        (short[1:-1], True),
+        (frame[1:-1], True),
+    ]
+
+
+def test_frame_too_short_at_a_flag_is_not_returned() -> None:
+    """A flag after the length is reached but before the header ends."""
+    frame = _aidon_frame()
+
+    read = hdlc.HdlcFrameReader(use_octet_stuffing=False).read(
+        b"\x7e\xa0\x07\x41\x08\x83\x13\xaa" + frame
+    )
+
+    assert [f.as_bytes for f in read] == [frame[1:-1]]
+
+
+@pytest.mark.parametrize(
+    ("data", "reason"),
+    [
+        (b"\x7e\x00", "Not frame format type 3"),
+        (b"\x7e\xa0\x03", "Frame length too short"),
+        (b"\x7e\xa0\x50" + b"\x00" * 5, "Address too long"),
+        (_frame_with_wrong_hcs(correct_fcs=False), "Wrong HCS"),
+    ],
+)
+def test_header_given_up_is_logged_with_the_reason(
+    caplog: pytest.LogCaptureFixture, data: bytes, reason: str
+) -> None:
+    with caplog.at_level(logging.DEBUG, logger="han.hdlc"):
+        hdlc.HdlcFrameReader(use_octet_stuffing=False).read(data)
+
+    assert f"{reason}. Give up frame" in caplog.text
+    assert all(r.levelno == logging.DEBUG for r in caplog.records)
+
+
+def test_frame_with_segmentation_bit_is_read_as_one_frame() -> None:
+    """The reader does not join segmented frames, but reads each as a frame."""
+    information = frames.data_notification(frames.aidon_list())
+    frame = bytearray(frames.hdlc_frame(information))
+    frame[1] |= 0x08  # segmentation bit
+    header = bytes(frame[1:7])
+    frame[7:9] = frames.checksum(header)
+    frame[-3:-1] = frames.checksum(bytes(frame[1:-3]))
+
+    read = hdlc.HdlcFrameReader(use_octet_stuffing=False).read(bytes(frame))
+
+    assert [(f.as_bytes, f.is_valid) for f in read] == [(bytes(frame[1:-1]), True)]
+    assert read[0].header.segmentation
