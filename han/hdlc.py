@@ -64,8 +64,8 @@ finds out from what follows:
   sequence.
 
 The reader then reads the octets of the broken frame again from the first flag
-inside it (``_rescan``), so frames it had swallowed are not lost, only returned
-later. Without octet stuffing a frame can only be found too short at a flag when it
+inside it (``_rescan``), so frames it had swallowed are returned later instead of
+lost (unless the data stops; see the cases that need a timeout below). Without octet stuffing a frame can only be found too short at a flag when it
 has reached or passed its length before the end of its header; it is read again in
 the same way.
 
@@ -94,8 +94,8 @@ that length has been reached or passed, and not at all if the data stops. A head
 cut just before its last HCS octet, when that octet is 0x7E, is completed with a
 correct HCS by the opening flag of the next frame, and is a case of this.
 
-With octet stuffing (``use_octet_stuffing=True``) a flag always ends a frame and the
-header is not checked early. Frames of the wrong length are returned as invalid;
+With octet stuffing (``use_octet_stuffing=True``) a flag always delimits a frame and
+the header is not checked early. Frames of the wrong length are returned as invalid;
 frames too short to hold a header, and with ``use_abort_sequence`` aborted frames,
 are discarded.
 """
@@ -481,17 +481,16 @@ class HdlcFrameReader(MeterReaderBase[HdlcFrame]):
                 if given_up is not None:
                     frames_received.append(given_up)
             else:
-                _LOGGER.debug(
-                    "Frame of %s length %d received with %s checksum.",
-                    "expected"
-                    if cast(HdlcFrame, self._frame).is_expected_length
-                    else "unexpected",
-                    len(cast(HdlcFrame, self._frame)),
-                    "good" if cast(HdlcFrame, self._frame).is_good_ffc else "bad",
-                )
                 frame = cast(HdlcFrame, self._frame)
-                if not frame.is_good_ffc and _LOGGER.isEnabledFor(logging.DEBUG):
-                    _LOGGER.debug("Frame with bad checksum: %s", frame.as_bytes.hex())
+                if _LOGGER.isEnabledFor(logging.DEBUG):
+                    _LOGGER.debug(
+                        "Frame of %s length %d received with %s checksum%s",
+                        "expected" if frame.is_expected_length else "unexpected",
+                        len(frame),
+                        "good" if frame.is_good_ffc else "bad",
+                        # the octets after unescaping, when the checksum is bad
+                        "." if frame.is_good_ffc else f": {frame.as_bytes.hex()}",
+                    )
                 frames_received.append(frame)
                 if (
                     not self._use_octet_stuffing
@@ -521,11 +520,7 @@ class HdlcFrameReader(MeterReaderBase[HdlcFrame]):
         elif self._frame is not None:  # not in hunt mode
             self._append_to_frame(current)
             if len(self._frame) > HdlcFrame.MAX_FRAME_LENGTH:
-                _LOGGER.debug(
-                    "Max frame length reached. %s: %s",
-                    self._rescan_action(),
-                    self._raw_frame_data.hex(),
-                )
+                self._log_frame("Max frame length reached. " + self._rescan_action())
                 # Flags inside the frame (only without octet stuffing) may have opened
                 # frames that were swallowed, so read it again from the first of them.
                 self._rescan()
@@ -564,9 +559,7 @@ class HdlcFrameReader(MeterReaderBase[HdlcFrame]):
             # 0x7D is an ordinary octet, e.g. the last FCS octet, so there is no abort.
             # The aborted frame is silently discarded, and the flag may open the next
             # frame.
-            _LOGGER.debug(
-                "Abort sequence. Discard frame: %s", self._raw_frame_data.hex()
-            )
+            self._log_frame("Abort sequence. Discard frame")
             self._start_frame()
 
         elif len(self._frame) == 0:
@@ -587,11 +580,9 @@ class HdlcFrameReader(MeterReaderBase[HdlcFrame]):
             # closing flag of its own), so it starts a new frame. Without octet stuffing
             # the frame may have read flags as header data, so it is read again from the
             # first of them, followed by this flag.
-            _LOGGER.debug(
-                "Found flag sequence. Too short frame (%d bytes). %s: %s",
-                len(self._frame),
-                self._rescan_action(),
-                self._raw_frame_data.hex(),
+            self._log_frame(
+                f"Found flag sequence. Too short frame ({len(self._frame)} bytes). "
+                + self._rescan_action()
             )
             if self._use_octet_stuffing:
                 self._start_frame()
@@ -611,10 +602,8 @@ class HdlcFrameReader(MeterReaderBase[HdlcFrame]):
             # the next frame was read as data). It is checked here, at a flag, because
             # only a flag can start a frame that was swallowed. Read it again from the
             # first flag inside it, followed by this flag.
-            _LOGGER.debug(
-                "Frame longer than its length field. %s: %s",
-                self._rescan_action(),
-                self._raw_frame_data.hex(),
+            self._log_frame(
+                "Frame longer than its length field. " + self._rescan_action()
             )
             self._rescan(closing_flag=True)
 
@@ -660,7 +649,7 @@ class HdlcFrameReader(MeterReaderBase[HdlcFrame]):
             reason = None
         if reason is None:
             return None
-        _LOGGER.debug("%s. Give up frame: %s", reason, self._raw_frame_data.hex())
+        self._log_frame(f"{reason}. Give up frame")
         returned = looks_like_frame and self.FLAG_SEQUENCE not in self._raw_frame_data
         self._rescan()
         return frame if returned else None
@@ -695,6 +684,11 @@ class HdlcFrameReader(MeterReaderBase[HdlcFrame]):
         self._frame = HdlcFrame()
         self._raw_frame_data.clear()
         self._unescape_next = False
+
+    def _log_frame(self, text: str) -> None:
+        """Log what happens to the current frame, with its octets, at debug level."""
+        if _LOGGER.isEnabledFor(logging.DEBUG):
+            _LOGGER.debug("%s: %s", text, self._raw_frame_data.hex())
 
     def _rescan_action(self) -> str:
         """Describe for the log what reading again does with the current frame."""

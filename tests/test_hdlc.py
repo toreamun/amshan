@@ -1490,3 +1490,16 @@ def test_frame_with_segmentation_bit_is_read_as_one_frame() -> None:
 
     assert [(f.as_bytes, f.is_valid) for f in read] == [(bytes(frame[1:-1]), True)]
     assert read[0].header.segmentation
+
+
+@pytest.mark.parametrize("stuffing", [False, True])
+def test_frame_without_information_field_and_longest_addresses_is_valid(
+    stuffing: bool,
+) -> None:
+    """Client address of one octet, server address of four, and no HCS."""
+    short = frames.hdlc_frame(b"", source=b"\x02\x02\x02\x03")
+    data = _stuff(short) if stuffing else short
+
+    read = hdlc.HdlcFrameReader(use_octet_stuffing=stuffing).read(data)
+
+    assert [(f.as_bytes, f.is_valid) for f in read] == [(short[1:-1], True)]
