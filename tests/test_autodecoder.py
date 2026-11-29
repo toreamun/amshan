@@ -696,7 +696,7 @@ def test_kaifa_obis_list_rejects_meter_time_that_is_not_a_date_time() -> None:
         b"\x02\x02" + frames.obis("0.0.1.0.0.255") + frames.double_long_unsigned(5)
     )
 
-    with pytest.raises((ValueError, construct.ConstructError)):
+    with pytest.raises(ValueError, match="Not a COSEM date-time"):
         kaifa.decode_frame_content(message)
 
 
@@ -916,6 +916,7 @@ def test_rejected_message_leaves_no_more_cyclic_garbage_than_the_decoders() -> N
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="construct.Select in the Kaifa decoder takes the error as a rejection",
 )
 def test_unexpected_error_inside_the_kaifa_decoder_is_logged(
@@ -1009,7 +1010,7 @@ TIME_NOT_SPECIFIED = frames.date_time(hour=0xFF)
 
 
 @pytest.mark.parametrize(
-    ("decoder", "message"),
+    ("decoder", "message", "hour"),
     [
         pytest.param(
             kaifa.decode_frame_content,
@@ -1017,30 +1018,103 @@ TIME_NOT_SPECIFIED = frames.date_time(hour=0xFF)
                 frames.structure(frames.double_long_unsigned(1234)),
                 frames.date_time(deviation=721),
             ),
+            None,
             id="kaifa-header",
         ),
         pytest.param(
             kamstrup.decode_frame_content,
             kamstrup_list_2(b"\x09" + LIST_TIME, header=frames.date_time(hour=24)),
+            11,
             id="kamstrup-header",
         ),
         pytest.param(
             aidon.decode_frame_content,
             aidon_with_clock(b"\x09" + frames.date_time(minute=60)),
+            None,
             id="aidon-clock",
         ),
     ],
 )
 def test_message_with_time_out_of_range_is_decoded_without_it(
-    decoder: Callable[[bytes], Any], message: bytes
+    decoder: Callable[[bytes], Any], message: bytes, hour: int | None
 ) -> None:
     decoded = decoder(message)
 
     assert decoded["active_power_import"] == 1234
-    if decoder is kamstrup.decode_frame_content:
-        assert decoded["meter_datetime"].hour == 11  # the clock in the list
+    assert _meter_hour(decoded) == hour
+
+
+@pytest.mark.parametrize(
+    "clock",
+    [
+        frames.date_time(minute=60),
+        frames.date_time(deviation=721),
+        frames.date_time(year=0),
+        frames.date_time(year=10000),
+    ],
+    ids=["minute-60", "deviation-721", "year-0", "year-10000"],
+)
+@pytest.mark.parametrize("obis_list", [False, True], ids=["value-list", "obis-list"])
+@pytest.mark.xfail(
+    raises=construct.ConstructError,
+    reason="a Kaifa clock out of range rejects the message",
+    strict=True,
+)
+def test_kaifa_clock_out_of_range_is_left_out(clock: bytes, obis_list: bool) -> None:
+    if obis_list:
+        message = frames.data_notification(
+            b"\x02\x04"
+            + frames.obis("0.0.1.0.0.255")
+            + b"\x09"
+            + clock
+            + frames.obis("1.0.1.7.0.255")
+            + frames.double_long_unsigned(1234)
+        )
+        hour = None
     else:
-        assert "meter_datetime" not in decoded
+        message = kaifa_list_3(b"\x09" + clock, header=HEADER_TIME)
+        hour = 10  # the time in the header
+
+    decoded = kaifa.decode_frame_content(message)
+
+    assert decoded["active_power_import"] == 1234
+    assert _meter_hour(decoded) == hour
+
+
+@pytest.mark.parametrize(
+    ("decoder", "message"),
+    [
+        pytest.param(
+            kaifa.decode_frame_content,
+            frames.data_notification(
+                frames.structure(frames.double_long_unsigned(1234)),
+                frames.date_time(year=2000, month=1, day=1, clock_status=0x01),
+            ),
+            id="kaifa-invalid",
+        ),
+        pytest.param(
+            kamstrup.decode_frame_content,
+            kamstrup_list_2(b"\x00", header=frames.date_time(hour=24)),
+            id="kamstrup-out-of-range",
+        ),
+    ],
+)
+@pytest.mark.xfail(
+    raises=ValueError,
+    reason="a time in the header that is left out is not logged",
+    strict=True,
+)
+def test_time_in_the_header_that_is_left_out_is_logged(
+    caplog: pytest.LogCaptureFixture,
+    decoder: Callable[[bytes], Any],
+    message: bytes,
+) -> None:
+    with caplog.at_level(logging.DEBUG, logger="han.cosem"):
+        decoded = decoder(message)
+
+    assert "meter_datetime" not in decoded
+    (record,) = caplog.records
+    assert "left out" in record.getMessage()
 
 
 def test_kaifa_clock_with_day_of_week_0_is_decoded() -> None:
@@ -1058,6 +1132,12 @@ def test_kaifa_clock_with_day_of_week_0_is_decoded() -> None:
         pytest.param(TIME_NOT_SPECIFIED, b"\x09" + LIST_TIME, 11, id="header-ns"),
         pytest.param(b"\x00", b"\x09" + LIST_TIME, 11, id="header-null"),
         pytest.param(HEADER_TIME, b"\x09" + TIME_NOT_SPECIFIED, 10, id="clock-ns"),
+        pytest.param(
+            frames.date_time(hour=10, clock_status=0x01),
+            b"\x09" + LIST_TIME,
+            11,
+            id="header-invalid",
+        ),
         pytest.param(b"\x00", b"\x09" + TIME_NOT_SPECIFIED, None, id="none"),
     ],
 )
@@ -1076,6 +1156,12 @@ def test_kamstrup_time_in_the_header_replaces_the_clock(
         pytest.param(TIME_NOT_SPECIFIED, b"\x09" + LIST_TIME, 11, id="header-ns"),
         pytest.param(HEADER_TIME, b"\x09" + TIME_NOT_SPECIFIED, 10, id="clock-ns"),
         pytest.param(HEADER_TIME, b"\x00", 10, id="clock-null"),
+        pytest.param(
+            HEADER_TIME,
+            b"\x09" + frames.date_time(hour=11, clock_status=0x01),
+            10,
+            id="clock-invalid",
+        ),
         pytest.param(b"\x00", b"\x09" + TIME_NOT_SPECIFIED, None, id="none"),
     ],
 )
@@ -1124,6 +1210,21 @@ def test_kaifa_obis_list_clock_without_time_is_left_out(clock: bytes) -> None:
             aidon_with_clock(frames.visible_string("2026-11-29")),
             id="aidon-text",
         ),
+        pytest.param(
+            kaifa.decode_frame_content,
+            kaifa_list_3(frames.double_long_unsigned(5)),
+            id="kaifa-value-list-number",
+        ),
+        pytest.param(
+            kaifa.decode_frame_content,
+            kaifa_list_3(frames.visible_string("2026-11-29")),
+            id="kaifa-value-list-text",
+        ),
+        pytest.param(
+            kamstrup.decode_frame_content,
+            kamstrup_list_2(frames.double_long_unsigned(5)),
+            id="kamstrup-number",
+        ),
     ],
 )
 def test_clock_that_is_text_is_rejected(
@@ -1165,10 +1266,8 @@ def test_kaifa_adjacent_null_data_values_are_left_out(
     assert decoded["active_power_import"] == 1234
 
 
-@pytest.mark.parametrize("place", [1, 7], ids=["meter-id", "current-l1"])
-def test_kaifa_date_time_in_a_place_that_is_not_the_clock_is_rejected(
-    place: int,
-) -> None:
+@pytest.mark.parametrize("place", range(1, 13))
+def test_kaifa_date_time_in_a_place_of_list_2_is_rejected(place: int) -> None:
     values = [
         *KAIFA_LIST_START,
         *[frames.double_long_unsigned(1234)] * 10,
@@ -1179,24 +1278,70 @@ def test_kaifa_date_time_in_a_place_that_is_not_the_clock_is_rejected(
         kaifa.decode_frame_content(kaifa_message(*values))
 
 
+@pytest.mark.parametrize("place", range(14, 18))
+def test_kaifa_date_time_in_a_place_of_list_3_after_the_clock_is_rejected(
+    place: int,
+) -> None:
+    values = [
+        *KAIFA_LIST_START,
+        *[frames.double_long_unsigned(1234)] * 10,
+        cosem_date_time(),
+        *[frames.double_long_unsigned(5)] * 4,
+    ]
+    values[place] = cosem_date_time()
+
+    with pytest.raises(ValueError, match="date-time"):
+        kaifa.decode_frame_content(kaifa_message(*values))
+
+
+@pytest.mark.parametrize(
+    ("place", "value"),
+    [
+        (7, frames.visible_string("x")),
+        (10, frames.octet_string("ABCDEFGHIJKL")),
+    ],
+    ids=["current-l1-text", "voltage-l1-twelve-characters"],
+)
+@pytest.mark.xfail(
+    raises=TypeError,
+    reason="text in a scaled Kaifa place fails the scaling",
+    strict=True,
+)
+def test_kaifa_text_in_a_scaled_place_is_rejected(place: int, value: bytes) -> None:
+    values = [
+        *KAIFA_LIST_START,
+        *[frames.double_long_unsigned(1234)] * 10,
+    ]
+    values[place] = value
+
+    with pytest.raises(ValueError, match="not a number"):
+        kaifa.decode_frame_content(kaifa_message(*values))
+
+
 def test_kaifa_list_1_with_null_data_is_rejected() -> None:
     with pytest.raises(ValueError, match="must be a number"):
         kaifa.decode_frame_content(kaifa_message(b"\x00"))
 
 
-class _MessageWithInvalidPayload(DlmsMessage):
-    @property
-    def payload(self) -> bytes | None:
-        raise ValueError("broken frame")
-
-
-def test_invalid_payload_is_logged_at_debug_level(
-    caplog: pytest.LogCaptureFixture,
+@pytest.mark.parametrize(
+    "error",
+    [ValueError("broken"), construct.ConstructError("broken")],
+    ids=["value-error", "construct-error"],
+)
+@pytest.mark.xfail(
+    raises=AssertionError,
+    reason="ValueError and construct errors reading the payload are logged at debug level",
+    strict=True,
+)
+def test_error_reading_the_payload_is_a_warning_whatever_its_type(
+    caplog: pytest.LogCaptureFixture, error: Exception
 ) -> None:
+    # No message class in the library raises these for invalid data, so they are
+    # programming errors in a message class like any other.
     with caplog.at_level(logging.DEBUG, logger="han.autodecoder"):
-        assert AutoDecoder().decode_message(_MessageWithInvalidPayload(b"x")) is None
+        assert AutoDecoder().decode_message(_MessageRaising(b"x", error)) is None
 
-    assert [r.levelno for r in caplog.records] == [logging.DEBUG]
+    assert [r.levelno for r in caplog.records] == [logging.WARNING]
 
 
 def test_payload_error_is_a_warning_once_then_debug(
@@ -1210,15 +1355,22 @@ def test_payload_error_is_a_warning_once_then_debug(
     assert [r.levelno for r in caplog.records] == [logging.WARNING, logging.DEBUG]
 
 
-class _MessageWithoutMemory(DlmsMessage):
+class _MessageRaising(DlmsMessage):
+    def __init__(self, binary: bytes, error: BaseException) -> None:
+        super().__init__(binary)
+        self._error = error
+
     @property
     def payload(self) -> bytes | None:
-        raise MemoryError
+        raise self._error
 
 
-def test_memory_error_reading_the_payload_is_raised() -> None:
-    with pytest.raises(MemoryError):
-        AutoDecoder().decode_message(_MessageWithoutMemory(b"x"))
+@pytest.mark.parametrize("error", [MemoryError(), RecursionError()])
+def test_memory_and_recursion_errors_reading_the_payload_are_raised(
+    error: BaseException,
+) -> None:
+    with pytest.raises(type(error)):
+        AutoDecoder().decode_message(_MessageRaising(b"x", error))
 
 
 def test_kaifa_header_with_invalid_clock_gives_no_meter_time() -> None:

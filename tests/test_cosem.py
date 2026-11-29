@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import logging
 
 import construct
 import pytest
@@ -279,13 +280,40 @@ def test_octet_string_of_twelve_characters_is_text() -> None:
     assert cosem.Field.parse(b"\x09\x0cABCDEFGHIJKL") == "ABCDEFGHIJKL"
 
 
-def test_clock_status_one_below_not_specified_has_flags() -> None:
-    clock_status = cosem.DateTime.parse(
-        frames.date_time(clock_status=0xFE)
-    ).clock_status
+@pytest.mark.parametrize(
+    "status",
+    [0x00, 0x02, 0x04, 0x08, 0x80, 0xFE, 0xFF],
+    ids=lambda status: f"0x{status:02x}",
+)
+def test_date_time_with_clock_status_that_is_not_invalid_has_datetime(
+    status: int,
+) -> None:
+    parsed = cosem.DateTime.parse(frames.date_time(clock_status=status))
 
-    assert clock_status.daylight_saving_active == 1
-    assert clock_status.invalid_value == 0
+    assert parsed.datetime == datetime.datetime(2026, 11, 29, 18, 15, 30)
+
+
+@pytest.mark.parametrize(
+    "status",
+    [0x01, 0x03, 0x05, 0x09, 0x81, 0x7F],
+    ids=lambda status: f"0x{status:02x}",
+)
+def test_date_time_with_invalid_clock_has_no_datetime(status: int) -> None:
+    # As sent by a meter whose clock is not set: 2000-01-01 with "invalid value".
+    parsed = cosem.DateTime.parse(
+        frames.date_time(year=2000, month=1, day=1, clock_status=status)
+    )
+
+    assert parsed.clock_status.invalid_value == 1
+    assert parsed.datetime is None
+
+
+def test_clock_status_one_below_not_specified_has_flags() -> None:
+    parsed = cosem.DateTime.parse(frames.date_time(clock_status=0xFE))
+
+    assert parsed.clock_status.daylight_saving_active == 1
+    assert parsed.clock_status.invalid_value == 0
+    assert parsed.datetime is not None
 
 
 @pytest.mark.parametrize(
@@ -298,35 +326,97 @@ def test_date_time_value_rejects_what_is_not_a_date_time(value: object) -> None:
         cosem.date_time_value(value)
 
 
+@pytest.mark.parametrize(
+    ("clock_status", "message"),
+    [(0x01, "clock status says invalid")],
+    ids=["invalid"],
+)
+@pytest.mark.xfail(
+    raises=AssertionError,
+    reason="the reason a meter time is left out is not logged",
+    strict=True,
+)
+def test_date_time_value_logs_why_at_debug_level(
+    caplog: pytest.LogCaptureFixture, clock_status: int, message: str
+) -> None:
+    parsed = cosem.DateTime.parse(frames.date_time(clock_status=clock_status))
+
+    with caplog.at_level(logging.DEBUG, logger="han.cosem"):
+        cosem.date_time_value(parsed)
+
+    (record,) = caplog.records
+    assert record.levelno == logging.DEBUG
+    assert message in record.getMessage()
+
+
 def test_field_reads_null_data_as_one_octet() -> None:
     two = construct.Struct("a" / cosem.Field, "b" / cosem.Field)
 
     assert two.parse(b"\x00\x00") == construct.Container(a=None, b=None)
+    assert two.parse(b"\x00\x06\x00\x00\x00\x05") == construct.Container(a=None, b=5)
+
+
+@pytest.mark.parametrize("year", [1, 9999])
+def test_field_reads_date_time_at_the_limits_of_the_year(year: int) -> None:
+    value = cosem.Field.parse(b"\x09" + frames.date_time(year=year))
+
+    assert value.datetime.year == year
+
+
+@pytest.mark.parametrize("year", [0, 10000])
+def test_field_reads_ascii_octet_string_with_impossible_year_as_text(year: int) -> None:
+    # Every octet below 0x80 (hundredths 0, deviation 0), so it can be text.
+    encoded = frames.date_time(
+        year=year, day_of_week=1, hundredths=0, deviation=0, clock_status=0
+    )
+
+    assert isinstance(cosem.Field.parse(b"\x09" + encoded), str)
 
 
 def test_field_reads_octet_string_with_impossible_year_as_text() -> None:
     # Twelve ASCII octets (with control characters) that are in range except the year.
-    encoded = bytes.fromhex("0c4142010206030405060000" + "00")[:13]
+    encoded = bytes.fromhex("0c414201020603040506000000")
 
     assert isinstance(cosem.Field.parse(b"\x09" + encoded), str)
 
 
 @pytest.mark.parametrize(
-    "status",
-    [0x01, 0x03],
-    ids=["invalid", "invalid-and-doubtful"],
+    "encoded",
+    [
+        pytest.param(frames.date_time(minute=60), id="minute-60"),
+        pytest.param(frames.date_time(year=0), id="year-0"),
+        pytest.param(frames.date_time(year=10000), id="year-10000"),
+    ],
 )
-def test_date_time_with_invalid_clock_has_no_datetime(status: int) -> None:
-    # As sent by a meter whose clock is not set: 2000-01-01 with "invalid value".
-    parsed = cosem.DateTime.parse(
-        frames.date_time(year=2000, month=1, day=1, clock_status=status)
-    )
+@pytest.mark.xfail(
+    raises=construct.ConstructError,
+    reason="Field rejects a date-time out of range that is not text",
+    strict=True,
+)
+def test_field_reads_date_time_that_is_not_text_without_point_in_time(
+    encoded: bytes,
+) -> None:
+    value = cosem.Field.parse(b"\x09" + encoded)
 
-    assert parsed.clock_status.invalid_value == 1
-    assert parsed.datetime is None
+    assert value.datetime is None
 
 
-def test_date_time_with_doubtful_clock_has_datetime() -> None:
+def test_field_reads_date_time_with_year_not_specified_without_point_in_time() -> None:
+    value = cosem.Field.parse(b"\x09" + frames.date_time(year=0xFFFF))
+
+    assert value.year is None
+    assert value.datetime is None
+
+
+def test_date_time_value_logs_a_doubtful_time_at_debug_level(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     parsed = cosem.DateTime.parse(frames.date_time(clock_status=0x02))
 
-    assert parsed.datetime == datetime.datetime(2026, 11, 29, 18, 15, 30)
+    with caplog.at_level(logging.DEBUG, logger="han.cosem"):
+        time = cosem.date_time_value(parsed)
+
+    assert time == datetime.datetime(2026, 11, 29, 18, 15, 30)
+    (record,) = caplog.records
+    assert record.levelno == logging.DEBUG
+    assert "is doubtful" in record.getMessage()
