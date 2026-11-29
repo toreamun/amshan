@@ -617,7 +617,7 @@ def test_frame_after_a_header_with_impossible_length_is_kept() -> None:
 
     read = hdlc.HdlcFrameReader(use_octet_stuffing=False).read(b"\x7e\xa0\x03" + frame)
 
-    assert _valid(read) == [frame[1:-1]]
+    assert [f.as_bytes for f in read] == [frame[1:-1]]
 
 
 @pytest.mark.xfail(
@@ -991,7 +991,8 @@ def test_large_chunk_of_noise_before_a_frame() -> None:
         b"\x7e\x00" * 100_000 + frame
     )
 
-    assert _valid(read) == [frame[1:-1]]
+    # Noise rejected at its first octets is not returned, not even as invalid frames.
+    assert [f.as_bytes for f in read] == [frame[1:-1]]
 
 
 def test_text_between_frames_does_not_delay_them() -> None:
@@ -1003,6 +1004,36 @@ def test_text_between_frames_does_not_delay_them() -> None:
     )
 
     assert _valid(read) == [frame[1:-1]] * 3
+
+
+def _frame_with_wrong_hcs(*, correct_fcs: bool) -> bytes:
+    """A valid frame with its HCS changed, and the FCS made correct again if asked."""
+    frame = bytearray(_aidon_frame())
+    frame[7] ^= 0xFF
+    if correct_fcs:
+        frame[-3:-1] = frames.checksum(bytes(frame[1:-3]))
+    return bytes(frame)
+
+
+@pytest.mark.xfail(reason="a header given up is not returned", strict=True)
+@pytest.mark.parametrize(
+    "broken",
+    [
+        _frame_with_wrong_hcs(correct_fcs=False)[:-1],
+        _frame_with_wrong_hcs(correct_fcs=True)[:-1],
+        b"\x7e\xa0\x50" + b"\x00" * 8,
+    ],
+    ids=["wrong hcs", "wrong hcs with correct fcs", "address too long"],
+)
+def test_header_given_up_is_returned_as_invalid_frame(broken: bytes) -> None:
+    """Octets that looked like a frame are returned as an invalid frame."""
+    frame = _aidon_frame()
+
+    read = hdlc.HdlcFrameReader(use_octet_stuffing=False).read(broken + frame)
+
+    assert [f.is_valid for f in read] == [False, True]
+    assert read[0].as_bytes == broken[1:9]  # given up when the header was read
+    assert read[1].as_bytes == frame[1:-1]
 
 
 def test_frames_after_header_with_wrong_hcs_are_not_delayed() -> None:
