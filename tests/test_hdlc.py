@@ -588,9 +588,6 @@ HEADER_FIELDS: dict[str, dict[str, Any]] = {
 }
 
 
-@pytest.mark.xfail(
-    reason="flag octet in the HDLC header discards the frame", strict=True
-)
 @pytest.mark.parametrize("where", list(HEADER_FIELDS))
 def test_frame_with_flag_octet_in_header(where: str) -> None:
     frame = _frame_with_flag_octet_in_header(where)
@@ -613,10 +610,6 @@ def test_frame_with_flag_octet_in_header_does_not_delay_next_frame(
     assert _valid(read).count(other[1:-1]) == 1
 
 
-@pytest.mark.xfail(
-    reason="a header with an impossible length swallows the next opening flag",
-    strict=True,
-)
 def test_frame_after_a_header_with_impossible_length_is_kept() -> None:
     """A header claiming fewer octets than the shortest frame must not swallow flags."""
     frame = _frame_with_flag_octet_in_header("length")
@@ -624,6 +617,24 @@ def test_frame_after_a_header_with_impossible_length_is_kept() -> None:
     read = hdlc.HdlcFrameReader(use_octet_stuffing=False).read(b"\x7e\xa0\x03" + frame)
 
     assert _valid(read) == [frame[1:-1]]
+
+
+@pytest.mark.xfail(
+    reason="a cut header completed by the next opening flag needs a timeout",
+    strict=True,
+)
+def test_cut_header_completed_by_next_opening_flag() -> None:
+    """The cut header lacks only its last HCS octet, which is 0x7E.
+
+    The opening flag of the next frame then completes the header with a correct HCS,
+    so the reader cannot tell that the frame was cut until its length has passed.
+    """
+    cut = _frame_with_flag_octet_in_header("hcs last")[:8]
+    short = frames.hdlc_frame(b"")
+
+    read = hdlc.HdlcFrameReader(use_octet_stuffing=False).read(cut + short)
+
+    assert _valid(read) == [short[1:-1]]
 
 
 def test_flags_after_a_cut_header_do_not_cost_the_next_frame() -> None:

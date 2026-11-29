@@ -509,16 +509,26 @@ class HdlcFrameReader(MeterReaderBase[HdlcFrame]):
             # A dangling escape before the flag belongs to no frame and is dropped.
             self._unescape_next = False
 
+        elif not self._use_octet_stuffing and self._flag_may_be_header_data():
+            # Without octet stuffing 0x7E may be an octet of the header (frame length,
+            # address, control or HCS). The length field says the frame goes on.
+            self._append_to_frame(self.FLAG_SEQUENCE)
+
         elif self._frame.header.header_check_sequence is None:
             # Frames which are too short are silently discarded, and not counted as a FCS error.
             # The flag may be the opening flag of the next frame (a truncated frame has no
-            # closing flag of its own), so it starts a new frame.
+            # closing flag of its own), so it starts a new frame. Without octet stuffing
+            # the frame may have read flags as header data, so it is read again from the
+            # first of them, followed by this flag.
             _LOGGER.debug(
                 "Found flag sequence. Too short frame (%d bytes). Discard frame: %s",
                 len(self._frame),
                 self._raw_frame_data.hex(),
             )
-            self._start_frame()
+            if self._use_octet_stuffing:
+                self._start_frame()
+            else:
+                self._rescan(closing_flag=True)
 
         elif self._use_octet_stuffing:
             # Control Escape is never in content when using octet stuffing
@@ -569,6 +579,16 @@ class HdlcFrameReader(MeterReaderBase[HdlcFrame]):
             return False
         _LOGGER.debug("%s. Discard frame: %s", reason, self._raw_frame_data.hex())
         return True
+
+    def _flag_may_be_header_data(self) -> bool:
+        """Return True when a flag before the end of the header may be header data."""
+        # The first octet has been checked by _is_header_broken (frame format type 3),
+        # so with one octet read the flag is the second octet of the frame format.
+        frame = cast(HdlcFrame, self._frame)
+        return frame.header.header_check_sequence is None and (
+            len(frame) < FRAME_FORMAT_LENGTH
+            or len(frame) < cast(int, frame.header.frame_length)
+        )
 
     def _append_to_frame(self, current: int) -> None:
         assert self._frame is not None  # noqa: S101 - narrows the type for mypy
