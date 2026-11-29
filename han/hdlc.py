@@ -489,7 +489,7 @@ class HdlcFrameReader(MeterReaderBase[HdlcFrame]):
         self._buffer.extend(data_chunk)
 
         if self._frame is None:  # in hunt mode
-            self._buffer.skip_to_flag_or_end()
+            self._skip_to_flag()
 
         while self._buffer.is_available:
             frame_complete = self._read_next()
@@ -507,6 +507,8 @@ class HdlcFrameReader(MeterReaderBase[HdlcFrame]):
                     "good" if cast(HdlcFrame, self._frame).is_good_ffc else "bad",
                 )
                 frame = cast(HdlcFrame, self._frame)
+                if not frame.is_good_ffc and _LOGGER.isEnabledFor(logging.DEBUG):
+                    _LOGGER.debug("Frame with bad checksum: %s", frame.as_bytes.hex())
                 frames_received.append(frame)
                 if (
                     not self._use_octet_stuffing
@@ -537,7 +539,8 @@ class HdlcFrameReader(MeterReaderBase[HdlcFrame]):
             self._append_to_frame(current)
             if len(self._frame) > HdlcFrame.MAX_FRAME_LENGTH:
                 _LOGGER.debug(
-                    "Max frame length reached. Discard frame: %s",
+                    "Max frame length reached. %s: %s",
+                    self._rescan_action(),
                     self._raw_frame_data.hex(),
                 )
                 # Flags inside the frame (only without octet stuffing) may have opened
@@ -581,8 +584,9 @@ class HdlcFrameReader(MeterReaderBase[HdlcFrame]):
             # the frame may have read flags as header data, so it is read again from the
             # first of them, followed by this flag.
             _LOGGER.debug(
-                "Found flag sequence. Too short frame (%d bytes). Discard frame: %s",
+                "Found flag sequence. Too short frame (%d bytes). %s: %s",
                 len(self._frame),
+                self._rescan_action(),
                 self._raw_frame_data.hex(),
             )
             if self._use_octet_stuffing:
@@ -604,7 +608,8 @@ class HdlcFrameReader(MeterReaderBase[HdlcFrame]):
             # only a flag can start a frame that was swallowed. Read it again from the
             # first flag inside it, followed by this flag.
             _LOGGER.debug(
-                "Frame longer than its length field. Discard frame: %s",
+                "Frame longer than its length field. %s: %s",
+                self._rescan_action(),
                 self._raw_frame_data.hex(),
             )
             self._rescan(closing_flag=True)
@@ -685,10 +690,21 @@ class HdlcFrameReader(MeterReaderBase[HdlcFrame]):
         self._raw_frame_data.clear()
         self._unescape_next = False
 
+    def _rescan_action(self) -> str:
+        """Describe for the log what reading again does with the current frame."""
+        if not self._use_octet_stuffing and self.FLAG_SEQUENCE in self._raw_frame_data:
+            return "Read again from the first flag inside"
+        return "Discard frame"
+
     def _goto_hunt_mode(self) -> None:
         self._frame = None
         self._unescape_next = False
-        self._buffer.skip_to_flag_or_end()
+        self._skip_to_flag()
+
+    def _skip_to_flag(self) -> None:
+        skipped = self._buffer.skip_to_flag_or_end()
+        if skipped:
+            _LOGGER.debug("Skipped %d octets while hunting for a flag", skipped)
 
     def _rescan(self, *, closing_flag: bool = False) -> None:
         """Discard the current frame and read its octets again from the first flag inside it.
@@ -749,10 +765,16 @@ class _ReaderBuffer:
         self._buffer = self._buffer[self._buffer_pos :]
         self._buffer_pos = 0
 
-    def skip_to_flag_or_end(self) -> None:
-        """Skip to the next flag sequence, or to the end of the buffer."""
+    def skip_to_flag_or_end(self) -> int:
+        """Skip to the next flag sequence, or to the end of the buffer.
+
+        :return: the number of octets skipped.
+        """
         # Only the position moves. Copying the rest of the buffer here would make
         # reading a large chunk of noise quadratic, as hunting starts once per
         # rejected header. Read octets are trimmed when the chunk has been read.
         flag_pos = self._buffer.find(HdlcFrameReader.FLAG_SEQUENCE, self._buffer_pos)
-        self._buffer_pos = flag_pos if flag_pos >= 0 else len(self._buffer)
+        new_pos = flag_pos if flag_pos >= 0 else len(self._buffer)
+        skipped = new_pos - self._buffer_pos
+        self._buffer_pos = new_pos
+        return skipped
