@@ -242,11 +242,6 @@ MALFORMED_PAYLOADS = [
         ),
         id="kaifa-unknown-list-length",
     ),
-    # The form of two frames in a public capture (smartmeter-obis issue 16).
-    pytest.param(
-        frames.data_notification(frames.structure(frames.double_long_unsigned(1234))),
-        id="kaifa-no-time-in-apdu",
-    ),
     pytest.param(
         kaifa_list_2_single_phase(current=b"\x00"),
         id="kaifa-null-data-value",
@@ -273,7 +268,6 @@ def test_malformed_payload_does_not_raise(payload: bytes) -> None:
 
 # Errors in the decoders that AutoDecoder catches as unexpected.
 DECODER_ERRORS: dict[str, type[Exception]] = {
-    "kaifa-no-time-in-apdu": AttributeError,
     "kaifa-null-data-value": TypeError,
     "kaifa-number-as-time": AttributeError,
     "kamstrup-number-as-time": AttributeError,
@@ -547,16 +541,12 @@ def test_message_with_time_that_is_not_a_point_in_time_is_decoded_without_it(
     assert "meter_datetime" not in decoded
 
 
-@pytest.mark.xfail(
-    raises=AttributeError,
-    reason="null-data in place of the time in the header makes the message fail",
-    strict=True,
-)
 @pytest.mark.parametrize(
     ("decoder", "message"),
     [
         pytest.param(
             kaifa.decode_frame_content,
+            # The form of two frames in a public capture (smartmeter-obis issue 16).
             frames.data_notification(
                 frames.structure(frames.double_long_unsigned(1234))
             ),

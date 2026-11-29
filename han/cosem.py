@@ -384,7 +384,8 @@ def _get_apdu_struct(notification_body: construct.Struct) -> construct.Struct:
         / construct.Switch(
             construct.this._datetimestartbyte,
             {
-                CommonDataTypes.null_data: construct.Byte,
+                # Null-data instead of the time: the meter sends no time.
+                CommonDataTypes.null_data: _optional(construct.Byte, 0),
                 CommonDataTypes.octet_string: DateTimeField,
             },
             default=DateTime,

@@ -48,7 +48,7 @@ def assert_obis_element(
 
 
 def assert_apdu(
-    container: Any, expected_invoke_id: int, expected_date_time: datetime | int
+    container: Any, expected_invoke_id: int, expected_date_time: datetime | None
 ) -> None:
     """Assert APDU is as expected."""
     assert_llc_pdu(container, 0xE6, 0xE7, 0x00)
