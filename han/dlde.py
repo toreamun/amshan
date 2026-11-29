@@ -240,7 +240,12 @@ class DataReadout(MeterMessageBase):
 
     @property
     def data_lines(self) -> list[str]:
-        """Return data lines."""
+        """
+        Return data lines.
+
+        Raises ValueError (UnicodeDecodeError) when the data is not ASCII, which
+        is_valid reports as an invalid readout.
+        """
         data = self._readout[self._data_pos : self._end_pos]
         return [line for line in data.decode("ascii").splitlines() if len(line.strip())]
 
