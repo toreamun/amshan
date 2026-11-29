@@ -1,4 +1,20 @@
-"""Decoding support for Aidon meters."""
+"""
+Decoding support for Aidon meters.
+
+Aidon meters push their lists as a DLMS data-notification (see han.cosem) whose body
+is an array. Each element is a structure with the OBIS code and the value; a register
+(class 3) also carries its scaler and unit, as the push setups list every object with
+attribute 0 (Aidon RJ45 HAN 1.6 A, 3.3.4) and the examples show the scaler and unit
+after each register value (3.3.5). The scaler is therefore taken from the message, and
+this module needs no table of scalers. Objects a meter type does not have are left out
+of the list (3.3.4).
+
+In Norway (list version AIDON_V0001), list 1 is the active power import, list 2 adds the
+identification, power, current and voltage, and list 3 adds the clock and the energy
+registers (3.3.1, table 3). In Sweden one list with more registers is pushed (3.4).
+
+See docs/references.md for the documents referred to.
+"""
 
 from __future__ import annotations
 
