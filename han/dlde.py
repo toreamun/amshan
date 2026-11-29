@@ -37,8 +37,9 @@ _LOGGER = logging.getLogger(__name__)
 START_CHARACTER_HEX = 0x2F
 END_CHARACTER_HEX = 0x21
 LF_CHARACTER = 0x0A
-# Above this buffer length, the reader enters hunt mode and trims the buffer to the
-# next start character.
+# Longest readout, and longest line without line feed, that the P1 reader keeps. Longer
+# is noise or a readout whose end line was lost, and is discarded. Readouts are much
+# shorter: the example in DSMR P1 4.2.2, 5.13 is about 1100 bytes.
 MAX_BUFFER_LENGTH = 8191
 
 
@@ -46,8 +47,10 @@ MAX_BUFFER_LENGTH = 8191
 # DSMR P1 4.2.2, 5.2), optional backslash sequences, and up to 16 characters chosen
 # by the manufacturer. Example from DSMR P1 4.2.2, 5.13: "/ISk5\2MT382-1000".
 _ident_pattern: Pattern[str] = regex_compile(
-    r"^\/(?P<MANID>[A-Z][A-Z][a-zA-Z])(?P<BAUDID>\d)((\\\w)*)(?P<ID>[ -~]{1,16})?(\r\n)?$"
+    r"\/(?P<MANID>[A-Z][A-Z][a-zA-Z])(?P<BAUDID>\d)((\\\w)*)(?P<ID>[ -~]{1,16})?(\r\n)?$"
 )
+# The same pattern for the reader, which searches lines of bytes.
+_ident_line_pattern: Pattern[bytes] = regex_compile(_ident_pattern.pattern.encode())
 
 
 @dataclass
@@ -271,14 +274,13 @@ class ModeDReader(MeterReaderBase[DataReadout]):
 
     def __init__(self) -> None:
         """Initialize ModeDReader."""
-        self._buffer = _ReaderBuffer()
-        self._raw_data = bytearray()
-        self._is_int_hunt_mode = True
+        self._buffer = bytearray()  # bytes after the last line feed
+        self._raw_data = bytearray()  # lines of the readout being read
 
     @property
     def is_in_hunt_mode(self) -> bool:
         """Return True when reader is hunting for start of readout."""
-        return self._is_int_hunt_mode
+        return not self._raw_data
 
     def read(self, data_chunk: bytes) -> list[DataReadout]:
         """
@@ -288,80 +290,61 @@ class ModeDReader(MeterReaderBase[DataReadout]):
         :return: readout when a readout is complete (both with correct and incorrect checksum).
         """
         readouts_received: list[DataReadout] = []
+        self._buffer.extend(data_chunk)
+
+        while (lf_pos := self._buffer.find(LF_CHARACTER)) >= 0:
+            line = self._buffer[: lf_pos + 1]
+            del self._buffer[: lf_pos + 1]
+            readout = self._read_line(line)
+            if readout is not None:
+                readouts_received.append(readout)
 
         if len(self._buffer) > MAX_BUFFER_LENGTH:
-            self._is_int_hunt_mode = True
-            self._buffer.trim_buffer_to_flag_or_end()
+            # Keep the end from the first "/" within the limit, which may be the
+            # start of a readout that is still arriving. (Not the last "/", as the
+            # identification line may have one too.)
+            _LOGGER.debug("Line without line feed is too long, discarding it")
+            start = self._buffer.find(
+                START_CHARACTER_HEX, len(self._buffer) - MAX_BUFFER_LENGTH
+            )
+            del self._buffer[: start if start >= 0 else len(self._buffer)]
+            self._raw_data.clear()
 
-        self._buffer.extend(data_chunk)
+        return readouts_received
 
-        if self._is_int_hunt_mode:
-            self._buffer.trim_buffer_to_flag_or_end()
+    def _read_line(self, line: bytearray) -> DataReadout | None:
+        # When hunting, a readout may start after noise on the same line. While
+        # reading a readout, a new identification line at the start of a line means
+        # that the end of the readout was lost. A "/" later in a line is data, for
+        # example in a text message.
+        hunting = self.is_in_hunt_mode
+        ident = (
+            _ident_line_pattern.search(line)
+            if hunting
+            else _ident_line_pattern.match(line)
+        )
+        if ident is not None:
+            if not hunting:
+                _LOGGER.debug("New readout before end line, discarding readout")
+            _LOGGER.debug("Ident line found: %r", ident.group())
+            self._raw_data[:] = line[ident.start() :]
+        elif hunting:
+            return None
+        else:
+            self._raw_data.extend(line)
 
-        while True:
-            line = self._buffer.pop()
-            if line is None:
-                return readouts_received
+        if len(self._raw_data) > MAX_BUFFER_LENGTH:
+            _LOGGER.debug("Readout is too long, discarding it")
+            self._raw_data.clear()
+            # The line may hold the start of the next readout after noise.
+            return None if hunting else self._read_line(line)
 
-            if self.is_in_hunt_mode:
-                if line[0] == START_CHARACTER_HEX and line.isascii():
-                    line_str = line.decode("ascii")
-                    if Ident.is_ident_line(line_str):
-                        _LOGGER.debug("Ident line found: %s", line_str)
-                        self._is_int_hunt_mode = False
-                        self._raw_data.extend(line)
-            else:
-                self._raw_data.extend(line)
-                if line[0] == END_CHARACTER_HEX:
-                    readout = DataReadout(bytes(self._raw_data))
-                    readouts_received.append(readout)
-                    _LOGGER.debug("Readout received:\n%s", readout)
-                    self._raw_data.clear()
-                    self._is_int_hunt_mode = True
-
-
-class _ReaderBuffer:
-    """Buffer class used by ModeDReader."""
-
-    def __init__(self) -> None:
-        self._buffer = bytearray()
-        self._buffer_pos = 0
-
-    def __len__(self) -> int:
-        """Bytes in buffer."""
-        return len(self._buffer)
-
-    def pop(self) -> bytearray | None:
-        """Pop one line from buffer."""
-        if len(self._buffer) > self._buffer_pos:
-            lf_pos = self._buffer.find(LF_CHARACTER, self._buffer_pos)
-            if lf_pos >= 0:
-                line = self._buffer[self._buffer_pos : lf_pos + 1]
-                self._buffer_pos += len(line)
-                return line
-
+        if ident is None and line[0] == END_CHARACTER_HEX:
+            readout = DataReadout(bytes(self._raw_data))
+            _LOGGER.debug("Readout received:\n%s", readout)
+            self._raw_data.clear()
+            return readout
         return None
-
-    def extend(self, data_chunk: bytes) -> None:
-        """Add bytes to buffer."""
-        self._buffer.extend(data_chunk)
-
-    def trim_buffer_to_current_position(self) -> None:
-        """Trim buffer to current position."""
-        self._buffer = self._buffer[self._buffer_pos :]
-        self._buffer_pos = 0
-
-    def trim_buffer_to_flag_or_end(self) -> None:
-        """Trim buffer to start character or end of buffer."""
-        self.trim_buffer_to_current_position()
-        flag_pos = self._buffer.find(START_CHARACTER_HEX)
-        if flag_pos == -1:
-            # start character not found
-            self._buffer.clear()
-        if flag_pos > 0:
-            # trim data before flag sequence
-            self._buffer = self._buffer[flag_pos:]
-        self._buffer_pos = 0
 
 
 def _parse_p1_datetime(value: str) -> datetime:

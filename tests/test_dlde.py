@@ -574,9 +574,6 @@ def test_reader_joins_lines_split_between_chunks() -> None:
     assert readouts[0].is_valid
 
 
-@pytest.mark.xfail(
-    reason="reader does not resync on a new identification line", strict=True
-)
 def test_reader_resyncs_after_lost_end_line() -> None:
     reader = ModeDReader()
     broken = p1_power(1).replace(b"!", b"#")
@@ -586,7 +583,6 @@ def test_reader_resyncs_after_lost_end_line() -> None:
     assert [r.as_bytes for r in readouts if r.is_valid] == [p1_power(2), p1_power(3)]
 
 
-@pytest.mark.xfail(reason="stale data is kept after buffer overflow", strict=True)
 def test_reader_recovers_after_buffer_overflow() -> None:
     reader = ModeDReader()
     reader.read(IDENT + CRLF + LINE_WITH_UNIT * 400)
@@ -613,7 +609,6 @@ def read_in_chunks(reader: ModeDReader, data: bytes, size: int) -> list[bytes]:
     ]
 
 
-@pytest.mark.xfail(reason="read bytes count toward the buffer limit", strict=True)
 @pytest.mark.parametrize("size", [256, 1000, 4000])
 def test_reader_keeps_all_readouts_in_dense_stream(size: int) -> None:
     readouts = [big_p1_readout(n) for n in range(30)]
@@ -621,7 +616,6 @@ def test_reader_keeps_all_readouts_in_dense_stream(size: int) -> None:
     assert read_in_chunks(ModeDReader(), b"".join(readouts), size) == readouts
 
 
-@pytest.mark.xfail(reason="noise before '/' is only trimmed per chunk", strict=True)
 @pytest.mark.parametrize("size", [1, 30, 10_000])
 def test_reader_finds_ident_line_after_noise_on_same_line(size: int) -> None:
     readouts = [p1_power(1), p1_power(2), p1_power(3)]
@@ -630,7 +624,6 @@ def test_reader_finds_ident_line_after_noise_on_same_line(size: int) -> None:
     assert read_in_chunks(ModeDReader(), stream, size) == readouts
 
 
-@pytest.mark.xfail(reason="buffers are not bounded", strict=True)
 @pytest.mark.parametrize(
     ("first", "repeated"),
     [
@@ -661,18 +654,7 @@ def p1_readout_of_length(length: int) -> bytes:
     return readout(length - len(readout(0)))
 
 
-@pytest.mark.parametrize(
-    "over",
-    [
-        0,
-        pytest.param(
-            1,
-            marks=pytest.mark.xfail(
-                reason="the end line is added past the limit", strict=True
-            ),
-        ),
-    ],
-)
+@pytest.mark.parametrize("over", [0, 1])
 def test_reader_discards_readout_over_the_limit(over: int) -> None:
     reader = ModeDReader()
     readout = p1_readout_of_length(dlde.MAX_BUFFER_LENGTH + over)
@@ -683,9 +665,6 @@ def test_reader_discards_readout_over_the_limit(over: int) -> None:
     assert reader.is_in_hunt_mode
 
 
-@pytest.mark.xfail(
-    reason="a too long readout line is discarded with what follows it", strict=True
-)
 @pytest.mark.parametrize("split_before_line_feed", [False, True])
 def test_reader_finds_readout_after_too_long_line(
     split_before_line_feed: bool,
