@@ -99,12 +99,13 @@ def _normalize_parsed_items(
     field_scaling = _field_scaling_ct_meter if is_ct_meter else _field_scaling_standard
 
     for measure in list_items:
-        # list version is the only element without obis code
-        element_name = (
-            obis_map.obis_name_map[Obis.from_string(measure.obis).to_group_cdr_str()]
-            if measure.obis
-            else obis_map.FIELD_OBIS_LIST_VER_ID
-        )
+        # The list version is the only element without OBIS code. An OBIS code with
+        # no field name is keyed by its groups C.D.E, as in the Aidon and Kaifa decoders.
+        if measure.obis:
+            obis_group_cdr = Obis.from_string(measure.obis).to_group_cdr_str()
+            element_name = obis_map.obis_name_map.get(obis_group_cdr, obis_group_cdr)
+        else:
+            element_name = obis_map.FIELD_OBIS_LIST_VER_ID
 
         if element_name == obis_map.FIELD_METER_DATETIME:
             dictionary[element_name] = measure.value.datetime

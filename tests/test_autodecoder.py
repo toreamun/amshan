@@ -229,14 +229,6 @@ def kaifa_list_3_single_phase_with_number_as_time() -> bytes:
 
 MALFORMED_PAYLOADS = [
     pytest.param(
-        KAMSTRUP_HEADER
-        + tests.test_kamstrup.kamstrup_body(
-            "6841131BN243101040",
-            frames.obis("1.1.13.7.0.255") + frames.long_unsigned(99),
-        ),
-        id="kamstrup-unknown-obis",
-    ),
-    pytest.param(
         frames.data_notification(
             frames.structure(frames.double_long_unsigned(1234)),
             cosem_date_time(second=0xFF),
@@ -272,7 +264,6 @@ def test_malformed_payload_does_not_raise(payload: bytes) -> None:
 
 # Errors in the decoders that AutoDecoder catches as unexpected.
 DECODER_ERRORS: dict[str, type[Exception]] = {
-    "kamstrup-unknown-obis": KeyError,
     "second-not-specified": TypeError,
     "kaifa-no-time-in-apdu": AttributeError,
     "kaifa-null-data-value": TypeError,

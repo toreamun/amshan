@@ -931,9 +931,6 @@ def test_decode_frame_content_rejects_kaifa_list(llc_pdu: bytes) -> None:
         kamstrup.decode_frame_content(llc_pdu)
 
 
-@pytest.mark.xfail(
-    raises=KeyError, strict=True, reason="an unknown OBIS code raises KeyError"
-)
 def test_unknown_obis_code_is_keyed_by_cde_groups() -> None:
     decoded = kamstrup.decode_frame_content(
         KAMSTRUP_HEADER
