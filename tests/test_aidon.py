@@ -751,3 +751,37 @@ def test_unknown_obis_code_is_keyed_by_cde_groups() -> None:
     )
 
     assert decoded["99.7.0"] == 42
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        frames.unsigned(7),
+        frames.long64_unsigned(7),
+        frames.long64(7),
+        frames.double_long(7),
+    ],
+    ids=["unsigned", "long64-unsigned", "long64", "double-long"],
+)
+@pytest.mark.xfail(
+    reason="Aidon registers support only three integer types", strict=True
+)
+def test_register_of_each_integer_type_is_decoded(value: bytes) -> None:
+    decoded = aidon.decode_frame_content(
+        frames.data_notification(
+            frames.aidon_list(frames.aidon_register("1.0.1.7.0.255", value, 0, 27))
+        )
+    )
+
+    assert decoded["active_power_import"] == 7
+
+
+def test_register_that_is_not_an_integer_is_rejected() -> None:
+    with pytest.raises(construct.ConstructError):
+        aidon.decode_frame_content(
+            frames.data_notification(
+                frames.aidon_list(
+                    frames.aidon_register("1.0.1.7.0.255", frames.boolean(True), 0, 27)
+                )
+            )
+        )
