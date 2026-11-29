@@ -943,16 +943,14 @@ def test_rejected_message_leaves_no_more_cyclic_garbage_than_the_decoders() -> N
     reason="construct.Select in the Kaifa decoder takes the error as a rejection",
 )
 def test_unexpected_error_inside_the_kaifa_decoder_is_logged(
-    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    # A time with second not specified makes the date-time conversion fail.
-    message = frames.data_notification(
-        frames.structure(frames.double_long_unsigned(1234)),
-        cosem_date_time(second=0xFF),
-    )
+    # A programming error inside the Kaifa structures: the type of the list body is
+    # computed while parsing, inside construct.Select.
+    monkeypatch.setattr(kaifa, "KaifaBodyType", None)
 
     with caplog.at_level(logging.DEBUG, logger="han.autodecoder"):
-        AutoDecoder().decode_message_payload(message)
+        AutoDecoder().decode_message_payload(KAIFA_LIST_1)
 
     assert any("Kaifa_frame" in w for w in _warnings(caplog))
 
