@@ -55,24 +55,7 @@ class AutoDecoder:
         The previous meter decoder used with success is used first. Then other meter decoders are tried.
         :rtype: dictionary or None if none of the decoders worked.
         """
-        previous_success_index = (
-            self.__previous_success if self.__previous_success else 0
-        )
-
-        for i in range(len(AutoDecoder.payload_decoder_functions)):
-            index = (i + previous_success_index) % len(
-                AutoDecoder.payload_decoder_functions
-            )
-            _, decoder = AutoDecoder.payload_decoder_functions[index]
-            try:
-                decoded = decoder(payload)
-            except (construct.ConstructError, ValueError):
-                pass
-            else:
-                self.__previous_success = index
-                return decoded
-
-        return None
+        return self._decode(payload, None)
 
     def decode_message(
         self, message: MeterMessageBase
@@ -85,7 +68,11 @@ class AutoDecoder:
         """
         if not message.payload:
             return None
+        return self._decode(message.payload, message)
 
+    def _decode(
+        self, payload: bytes, message: MeterMessageBase | None
+    ) -> dict[str, str | int | float | datetime] | None:
         previous_success_index = (
             self.__previous_success if self.__previous_success else 0
         )
@@ -99,7 +86,7 @@ class AutoDecoder:
                 decoded = (
                     dlde.decode_p1_readout(message)
                     if name == "P1" and isinstance(message, dlde.DataReadout)
-                    else decoder(message.payload)
+                    else decoder(payload)
                 )
             except (construct.ConstructError, ValueError):
                 pass
