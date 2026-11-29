@@ -368,7 +368,14 @@ class HdlcFrame(MeterMessageBase):
     @property
     def is_valid(self) -> bool:
         """Return True when valitation (checksum etc.) is successfull."""
-        return self.is_good_ffc and self.is_expected_length
+        # The header must have been read and checked: a frame given up at its header
+        # can have a correct FCS by chance. For a frame without information field the
+        # check is that of its FCS.
+        return (
+            self.is_good_ffc
+            and self.is_expected_length
+            and self._header.is_header_good is True
+        )
 
     @property
     def as_bytes(self) -> bytes:
