@@ -955,14 +955,14 @@ def test_unexpected_error_inside_the_kaifa_decoder_is_logged(
     assert any("Kaifa_frame" in w for w in _warnings(caplog))
 
 
-@pytest.mark.xfail(strict=True, reason="an empty message is not logged")
 def test_empty_message_is_logged_at_debug_level(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     with caplog.at_level(logging.DEBUG, logger="han.autodecoder"):
         assert AutoDecoder().decode_message(DlmsMessage(b"")) is None
 
-    assert caplog.records
+    (record,) = caplog.records
+    assert record.levelno == logging.DEBUG
 
 
 class _MessageWithBrokenPayload(DlmsMessage):
@@ -971,10 +971,12 @@ class _MessageWithBrokenPayload(DlmsMessage):
         raise AttributeError("bug")
 
 
-@pytest.mark.xfail(
-    raises=AttributeError,
-    strict=True,
-    reason="the payload of the message is read outside the protection",
-)
-def test_error_reading_the_payload_is_not_raised() -> None:
-    assert AutoDecoder().decode_message(_MessageWithBrokenPayload(b"x")) is None
+def test_error_reading_the_payload_is_logged_and_not_raised(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.DEBUG, logger="han.autodecoder"):
+        assert AutoDecoder().decode_message(_MessageWithBrokenPayload(b"x")) is None
+
+    (record,) = caplog.records
+    assert record.levelno == logging.WARNING
+    assert record.exc_info is not None
