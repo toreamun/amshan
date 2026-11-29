@@ -211,6 +211,34 @@ class TestSmartMeterMessagePayloadProtocol:
         assert "Got invalid message" in caplog.text
 
 
+BROKEN_FRAME = FRAME[:-3] + bytes([FRAME[-3] ^ 0xFF]) + FRAME[-2:]
+READOUT = frames.p1_readout("ABC5TEST", ["1-0:1.7.0(00.500*kW)"])
+BAD_CRC_READOUT = READOUT[: READOUT.rindex(b"!") + 1] + b"0000\r\n"
+
+
+@pytest.mark.xfail(reason="invalid messages are logged as warnings", strict=True)
+@pytest.mark.parametrize(
+    ("readers", "data"),
+    [(hdlc_readers, BROKEN_FRAME), (lambda: [ModeDReader()], BAD_CRC_READOUT)],
+    ids=["hdlc", "p1"],
+)
+async def test_invalid_message_is_logged_at_debug_level(
+    caplog: pytest.LogCaptureFixture, readers: Any, data: bytes
+) -> None:
+    queue: asyncio.Queue[bytes] = asyncio.Queue()
+    protocol = SmartMeterMessagePayloadProtocol(queue, readers())
+    protocol.connection_made(FakeTransport())  # type: ignore[arg-type]
+    protocol.data_received(READOUT if data is BAD_CRC_READOUT else FRAME)
+    queue.get_nowait()
+
+    with caplog.at_level(logging.DEBUG):
+        protocol.data_received(data)
+
+    assert queue.empty()
+    assert "Got invalid message" in caplog.text
+    assert [r.getMessage() for r in caplog.records if r.levelno > logging.DEBUG] == []
+
+
 class FakeConnections:
     """Connection factory returning protocols with fake transports."""
 
