@@ -949,10 +949,6 @@ def test_kamstrup_unknown_obis_codes_with_the_same_groups_share_a_key() -> None:
     assert decoded["99.7.0"] == 2  # the last one
 
 
-@pytest.mark.xfail(
-    reason="an unknown OBIS code with a date-time gets the construct container",
-    strict=True,
-)
 def test_kamstrup_unknown_obis_code_with_date_time_gives_datetime() -> None:
     from tests.test_autodecoder import cosem_date_time  # noqa: PLC0415
 
@@ -963,7 +959,6 @@ def test_kamstrup_unknown_obis_code_with_date_time_gives_datetime() -> None:
     assert isinstance(decoded["99.1.0"], datetime)
 
 
-@pytest.mark.xfail(reason="a null-data value gets the construct container", strict=True)
 def test_kamstrup_null_data_value_is_left_out() -> None:
     decoded = kamstrup.decode_frame_content(
         kamstrup_list(
@@ -976,7 +971,7 @@ def test_kamstrup_null_data_value_is_left_out() -> None:
 
 
 def test_kamstrup_null_data_for_missing_objects() -> None:
-    """Kamstrup sends null-data (00) for objects the meter variant does not have."""
+    """Null-data (00) as the value of an OBIS code is left out."""
     decoded = kamstrup.decode_frame_content(
         KAMSTRUP_HEADER
         + kamstrup_body(
@@ -989,6 +984,7 @@ def test_kamstrup_null_data_for_missing_objects() -> None:
 
     assert decoded["current_l1"] == pytest.approx(12.34)
     assert decoded["voltage_l1"] == 230
+    assert "current_l2" not in decoded
 
 
 @pytest.mark.parametrize(
