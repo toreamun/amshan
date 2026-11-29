@@ -1,4 +1,17 @@
-"""OBject Identification System (OBIS)."""
+"""
+OBject Identification System (OBIS).
+
+An OBIS code identifies a data item with six value groups A to F (Blue Book Ed. 13,
+7.2.1, table 38): A the media (1 is electricity, 0 abstract data; 7.3.1, table 40),
+B the channel, C the quantity, D how it is processed, E a further classification, and
+F historical values or a further classification.
+
+Codes are written in a standard form with all six groups, ``1.0.1.7.0.255``, or in
+the reduced form used in P1 readouts, ``1-0:1.7.0``, where value group F is not used
+(DSMR P1 4.2.2, 5.4 and 5.9).
+
+See docs/references.md for the documents referred to.
+"""
 
 from __future__ import annotations
 
