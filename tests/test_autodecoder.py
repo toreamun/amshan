@@ -412,28 +412,20 @@ KAMSTRUP_BODY = bytes.fromhex(
     tests.test_kamstrup.NOTIFICATION_BODY_NO_LIST_1_THREE_PHASE
 )
 EXTRA_ELEMENT = frames.obis("1.1.1.7.0.255") + frames.double_long_unsigned(5)
-KAMSTRUP_TAKES_TRAILING = pytest.mark.xfail(
-    raises=pytest.fail.Exception,
-    strict=True,
-    reason="the Kamstrup list length is not checked against its elements",
-)
 
 TRAILING_CASES = [
-    pytest.param(decoder, message, extra, id=f"{name}-{extra_id}", marks=marks)
-    for name, decoder, message, takes_trailing in [
-        ("aidon", aidon.decode_frame_content, AIDON_LIST, False),
-        ("kaifa-values", kaifa.decode_frame_content, KAIFA_LIST_2, False),
-        ("kaifa-obis", kaifa.decode_frame_content, KAIFA_OBIS_LIST, False),
-        ("kamstrup", kamstrup.decode_frame_content, KAMSTRUP_LIST, True),
-        ("kamstrup-body", kamstrup.decode_notification_body, KAMSTRUP_BODY, True),
+    pytest.param(decoder, message, extra, id=f"{name}-{extra_id}")
+    for name, decoder, message in [
+        ("aidon", aidon.decode_frame_content, AIDON_LIST),
+        ("kaifa-values", kaifa.decode_frame_content, KAIFA_LIST_2),
+        ("kaifa-obis", kaifa.decode_frame_content, KAIFA_OBIS_LIST),
+        ("kamstrup", kamstrup.decode_frame_content, KAMSTRUP_LIST),
+        ("kamstrup-body", kamstrup.decode_notification_body, KAMSTRUP_BODY),
     ]
     for extra_id, extra in [
         ("null", b"\x00"),
         ("one", b"\x01"),
         ("element", EXTRA_ELEMENT),
-    ]
-    for marks in [
-        [KAMSTRUP_TAKES_TRAILING] if takes_trailing and extra_id != "one" else []
     ]
 ]
 
