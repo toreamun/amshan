@@ -88,9 +88,22 @@ class AutoDecoder:
         Every decoder is tried; see the class docstring for which result is used.
         :rtype: dictionary or None if none of the decoders worked.
         """
-        if not message.payload:
+        try:
+            payload = message.payload
+        except (MemoryError, RecursionError):
+            raise
+        except Exception:  # noqa: BLE001 - an error in a message class must not stop the caller
+            self._warn_first_time(
+                ("payload", type(message).__name__),
+                "Unexpected error reading the payload of %s",
+                type(message).__name__,
+                exc_info=True,
+            )
             return None
-        return self._decode(message.payload, message)
+        if not payload:
+            _LOGGER.debug("Empty %s, not decoded", type(message).__name__)
+            return None
+        return self._decode(payload, message)
 
     def _decode(
         self, payload: bytes, message: MeterMessageBase | None
