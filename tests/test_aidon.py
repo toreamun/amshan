@@ -795,3 +795,21 @@ def test_register_that_is_not_an_integer_is_rejected(value: bytes) -> None:
 
     with pytest.raises(construct.ExplicitError):
         aidon.decode_frame_content(message)
+
+
+@pytest.mark.xfail(
+    raises=pytest.fail.Exception,
+    reason="a number under the OBIS code of the clock is kept as the meter time",
+    strict=True,
+)
+def test_clock_that_is_not_a_date_time_is_rejected() -> None:
+    message = frames.data_notification(
+        frames.aidon_list(
+            frames.aidon_register(
+                "0.0.1.0.0.255", frames.double_long_unsigned(5), 0, 27
+            )
+        )
+    )
+
+    with pytest.raises(ValueError, match="date-time"):
+        aidon.decode_frame_content(message)
