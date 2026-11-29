@@ -48,13 +48,73 @@ stuffing there is no abort sequence, because a valid frame may end with 0x7D
 
 Recovering after broken frames
 ------------------------------
-Without octet stuffing a flag inside a frame is read as data, so a truncated frame
-(its closing flag is missing) reads the opening flag of the next frame as data. The
-reader can only tell when the frame has passed the length in its frame format field,
-or ends at that length with a bad frame check sequence. It then reads the octets of the
-broken frame again from the first flag inside it, so frames it had swallowed are not
-lost, only returned later. A broken frame that ends at its length is still returned
-(as invalid), so the same octets can give one invalid and one valid frame.
+Without octet stuffing a flag inside a frame may be data, or the opening flag of
+the next frame after a frame that was cut short. The reader cannot tell at the flag,
+so it reads the flag as data while the frame is shorter than its length field says,
+and finds out from what follows:
+
+- **The header cannot be right.** After each octet the header read so far is
+  checked: the first octet must have frame format type 3, the frame length must not
+  be shorter than the shortest frame, the two addresses must end within five
+  octets (the client address is one octet and the server address one, two or four,
+  8.4.2.2; only the sum is checked), and the HCS must be correct. A header that fails is given up at
+  once, so the frames after it are not swallowed until its length has passed.
+- **The frame passes its length,** or ends at its length with a bad frame check
+  sequence.
+
+The reader then reads the octets of the broken frame again from the first flag
+inside it, so frames it had swallowed are not lost, only returned later. Without
+octet stuffing a frame can only be found too short at a flag when it has reached or
+passed its length before the end of its header; it is read again in the same way.
+
+What callers get (``read`` returns frames with correct and incorrect checksum):
+
+- A frame whose header is complete and that ends at its length is returned, valid or
+  not, so the same octets can give one invalid and one valid frame.
+- A header given up after it was read far enough to look like a frame (wrong HCS,
+  addresses too long) is returned as an invalid frame, unless that rejected header
+  holds a flag read as header data (the flag then most likely ended a frame that
+  was too short). It is returned in the read call that completes the header.
+- Octets rejected at the first two octets of a header (not frame format type 3,
+  length shorter than the shortest frame), frames found too short, frames that
+  passed their length or the maximum frame length, and rejected headers holding a
+  flag read as header data are not returned. They are logged at debug level with
+  the reason. Noise after a closing flag is logged as a rejected header.
+- Octets between frames (before the next flag) and extra flags between frames are
+  skipped without logging.
+
+Cases that need a timeout: a frame cut short after a header that is right keeps its
+length, so the next frame comes only when that length has been reached or passed,
+and not at all if the data stops. A header cut just before its last HCS octet, when
+that octet is 0x7E, is completed with a correct HCS by the opening flag of the next
+frame, and is a case of this.
+
+With octet stuffing (``use_octet_stuffing=True``) a flag always ends a frame, the
+header is not checked early, and frames of the wrong length are returned as
+invalid.
+
+How the reader decides at a flag
+--------------------------------
+``_handle_flag_sequence`` tries these in order; the order matters, as each test
+assumes the ones before it failed:
+
+1. Hunting (no frame started): the flag opens a frame.
+2. Octet stuffing with abort sequence, after a Control Escape: the frame is aborted.
+3. Nothing read yet: the flag is one of several between frames and is skipped.
+4. No octet stuffing, header not complete and the frame shorter than its length (or
+   the flag is the second octet of the frame format field): the flag is header data.
+5. Header not complete: the frame is too short. With octet stuffing the flag opens a
+   new frame; without, the frame is read again from the first flag inside it.
+6. Octet stuffing: the flag ends the frame.
+7. The frame is at its length: the flag ends the frame.
+8. The frame has passed its length: it is broken and read again.
+9. Otherwise (shorter than its length): the flag is data.
+
+Progress
+--------
+Reading again (``_rescan``) puts back the octets from the first flag inside the
+discarded frame, but never its opening flag, so every rescan consumes at least one
+octet and the reader cannot loop.
 """
 
 from __future__ import annotations
@@ -414,7 +474,8 @@ class HdlcFrameReader(MeterReaderBase[HdlcFrame]):
         Call this function to read chunks of bytes.
 
         :param data_chunk: next bytes to parsed.
-        :return: frame when a frame is complete (both with correct and incorrect checksum).
+        :return: frames that are complete, with correct and incorrect checksum, and
+            headers given up that looked like a frame (see the module docstring).
         """
         frames_received: list[HdlcFrame] = []
 
