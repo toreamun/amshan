@@ -879,9 +879,12 @@ def kamstrup_current(code: str, value: int) -> bytes:
     ("meter_type", "expected_current"),
     [
         ("6841131BN243101040", 12.34),
+        ("6861111BN242101040", 12.34),
+        ("68", 12.34),
+        ("685", 1.234),
         ("6851131BN243101040", 1.234),
     ],
-    ids=["direct-684", "ct-685"],
+    ids=["direct-684", "direct-686", "68", "685", "ct-685"],
 )
 def test_kamstrup_current_scaling_by_meter_type(
     meter_type: str, expected_current: float
@@ -889,10 +892,87 @@ def test_kamstrup_current_scaling_by_meter_type(
     """Kamstrup current scaler is -2 for direct meters and -3 for CT meters (685)."""
     decoded = kamstrup.decode_frame_content(
         KAMSTRUP_HEADER
-        + kamstrup_body(meter_type, kamstrup_current("1.1.31.7.0.255", 1234))
+        + kamstrup_body(
+            meter_type,
+            kamstrup_current("1.1.31.7.0.255", 1234),
+            kamstrup_current("1.1.51.7.0.255", 1234),
+            kamstrup_current("1.1.71.7.0.255", 1234),
+        )
     )
 
-    assert decoded["current_l1"] == pytest.approx(expected_current)
+    for current in ("current_l1", "current_l2", "current_l3"):
+        assert decoded[current] == pytest.approx(expected_current)
+
+
+def kamstrup_list(*items: bytes) -> bytes:
+    """A Kamstrup list version followed by the given OBIS code and value items."""
+    entries = [frames.visible_string("Kamstrup_V0001"), *items]
+    return KAMSTRUP_HEADER + b"\x02" + bytes([2 * len(entries) - 1]) + b"".join(entries)
+
+
+@pytest.mark.parametrize(
+    "meter_type",
+    [
+        b"",
+        frames.obis("1.1.96.1.1.255") + frames.double_long_unsigned(685),
+        frames.obis("1.0.96.1.1.255") + frames.visible_string("6851131BN243101040"),
+    ],
+    ids=["missing", "number", "other-obis-groups"],
+)
+def test_kamstrup_current_has_direct_scaling_without_ct_meter_type(
+    meter_type: bytes,
+) -> None:
+    items = [meter_type] if meter_type else []
+    decoded = kamstrup.decode_frame_content(
+        kamstrup_list(*items, kamstrup_current("1.1.31.7.0.255", 1234))
+    )
+
+    assert decoded["current_l1"] == pytest.approx(12.34)
+
+
+def test_kamstrup_negative_value_is_scaled() -> None:
+    decoded = kamstrup.decode_frame_content(
+        kamstrup_list(frames.obis("1.1.31.7.0.255") + frames.double_long(-1234))
+    )
+
+    assert decoded["current_l1"] == pytest.approx(-12.34)
+
+
+def test_kamstrup_unknown_obis_codes_with_the_same_groups_share_a_key() -> None:
+    decoded = kamstrup.decode_frame_content(
+        kamstrup_list(
+            frames.obis("1.1.99.7.0.255") + frames.double_long_unsigned(1),
+            frames.obis("1.2.99.7.0.255") + frames.double_long_unsigned(2),
+        )
+    )
+
+    assert decoded["99.7.0"] == 2  # the last one
+
+
+@pytest.mark.xfail(
+    reason="an unknown OBIS code with a date-time gets the construct container",
+    strict=True,
+)
+def test_kamstrup_unknown_obis_code_with_date_time_gives_datetime() -> None:
+    from tests.test_autodecoder import cosem_date_time  # noqa: PLC0415
+
+    decoded = kamstrup.decode_frame_content(
+        kamstrup_list(frames.obis("1.1.99.1.0.255") + cosem_date_time())
+    )
+
+    assert isinstance(decoded["99.1.0"], datetime)
+
+
+@pytest.mark.xfail(reason="a null-data value gets the construct container", strict=True)
+def test_kamstrup_null_data_value_is_left_out() -> None:
+    decoded = kamstrup.decode_frame_content(
+        kamstrup_list(
+            frames.obis("1.1.96.1.1.255") + b"\x00",
+            kamstrup_current("1.1.31.7.0.255", 1234),
+        )
+    )
+
+    assert "meter_type" not in decoded
 
 
 def test_kamstrup_null_data_for_missing_objects() -> None:

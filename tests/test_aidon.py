@@ -751,31 +751,47 @@ def test_unknown_obis_code_is_keyed_by_cde_groups() -> None:
 
 
 @pytest.mark.parametrize(
-    "value",
+    ("value", "expected"),
     [
-        frames.unsigned(7),
-        frames.long64_unsigned(7),
-        frames.long64(7),
-        frames.double_long(7),
+        (frames.integer(-1), -1),
+        (frames.unsigned(255), 255),
+        (frames.long(-1), -1),
+        (frames.long_unsigned(65_535), 65_535),
+        (frames.double_long(-1), -1),
+        (frames.double_long_unsigned(2**32 - 1), 2**32 - 1),
+        (frames.long64(-1), -1),
+        (frames.long64_unsigned(2**64 - 1), 2**64 - 1),
     ],
-    ids=["unsigned", "long64-unsigned", "long64", "double-long"],
+    ids=[
+        "integer",
+        "unsigned",
+        "long",
+        "long-unsigned",
+        "double-long",
+        "double-long-unsigned",
+        "long64",
+        "long64-unsigned",
+    ],
 )
-def test_register_of_each_integer_type_is_decoded(value: bytes) -> None:
+def test_register_of_each_integer_type_is_decoded(value: bytes, expected: int) -> None:
     decoded = aidon.decode_frame_content(
         frames.data_notification(
             frames.aidon_list(frames.aidon_register("1.0.1.7.0.255", value, 0, 27))
         )
     )
 
-    assert decoded["active_power_import"] == 7
+    assert decoded["active_power_import"] == expected
 
 
-def test_register_that_is_not_an_integer_is_rejected() -> None:
-    with pytest.raises(construct.ConstructError):
-        aidon.decode_frame_content(
-            frames.data_notification(
-                frames.aidon_list(
-                    frames.aidon_register("1.0.1.7.0.255", frames.boolean(True), 0, 27)
-                )
-            )
-        )
+@pytest.mark.parametrize(
+    "value",
+    [frames.boolean(True), b"\x00", b"\x16\x01", b"\x17" + bytes(4)],
+    ids=["boolean", "null-data", "enum", "float32"],
+)
+def test_register_that_is_not_an_integer_is_rejected(value: bytes) -> None:
+    message = frames.data_notification(
+        frames.aidon_list(frames.aidon_register("1.0.1.7.0.255", value, 0, 27))
+    )
+
+    with pytest.raises(construct.ExplicitError):
+        aidon.decode_frame_content(message)

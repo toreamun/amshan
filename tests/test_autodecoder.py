@@ -185,6 +185,13 @@ KAIFA_OBIS_LIST = frames.data_notification(
     + frames.double_long_unsigned(0)
 )
 KAMSTRUP_LIST = tests.test_kamstrup.no_list_1_three_phase
+# Seen in a Swedish Kaifa MA304T4 frame: the energy totals of list 3 as long64-unsigned.
+KAIFA_LIST_3_WITH_64_BIT_ENERGY = kaifa_message(
+    *KAIFA_LIST_START,
+    *[frames.double_long_unsigned(i) for i in range(10)],
+    cosem_date_time(),
+    *[frames.long64_unsigned(2**40 + i) for i in range(4)],
+)
 
 
 def test_synthetic_kaifa_lists_are_decoded() -> None:
@@ -254,6 +261,14 @@ MALFORMED_PAYLOADS = [
         kaifa_list_3_single_phase_with_number_as_time(),
         id="kaifa-number-as-time",
     ),
+    pytest.param(
+        KAMSTRUP_HEADER
+        + tests.test_kamstrup.kamstrup_body(
+            "6841131BN243101040",
+            frames.obis("0.0.1.0.0.255") + frames.double_long_unsigned(5),
+        ),
+        id="kamstrup-number-as-time",
+    ),
 ]
 
 
@@ -268,6 +283,7 @@ DECODER_ERRORS: dict[str, type[Exception]] = {
     "kaifa-no-time-in-apdu": AttributeError,
     "kaifa-null-data-value": TypeError,
     "kaifa-number-as-time": AttributeError,
+    "kamstrup-number-as-time": AttributeError,
 }
 
 
@@ -317,6 +333,27 @@ def test_each_known_payload_is_accepted_by_exactly_one_decoder() -> None:
         ("Kaifa_frame", KAIFA_LIST_1),
         ("Kaifa_frame", KAIFA_LIST_2),
         ("Kaifa_frame", KAIFA_OBIS_LIST),
+        ("Kaifa_frame", KAIFA_LIST_3_WITH_64_BIT_ENERGY),
+        ("Kaifa_frame", kaifa_message(frames.double_long(-1))),
+        ("Kaifa_frame", kaifa_message(frames.long64_unsigned(1))),
+        (
+            "Kamstrup_frame",
+            KAMSTRUP_HEADER
+            + tests.test_kamstrup.kamstrup_body(
+                "6841131BN243101040",
+                frames.obis("1.1.99.7.0.255") + frames.double_long_unsigned(99),
+            ),
+        ),
+        (
+            "Aidon_frame",
+            frames.data_notification(
+                frames.aidon_list(
+                    frames.aidon_register(
+                        "1.0.1.7.0.255", frames.long64(-(2**63)), 0, 27
+                    )
+                )
+            ),
+        ),
     ]
 
     accepted = {payload.hex(): _accepting_decoders(payload) for _, payload in payloads}
@@ -459,15 +496,7 @@ def test_kaifa_list_3_single_phase_is_decoded() -> None:
 
 
 def test_kaifa_list_3_with_64_bit_energy_is_decoded() -> None:
-    # The Swedish MA304T4 sends the energy totals of list 3 as long64-unsigned.
-    decoded = kaifa.decode_frame_content(
-        kaifa_message(
-            *KAIFA_LIST_START,
-            *kaifa_values(10),
-            cosem_date_time(),
-            *[frames.long64_unsigned(2**40 + i) for i in range(4)],
-        )
-    )
+    decoded = kaifa.decode_frame_content(KAIFA_LIST_3_WITH_64_BIT_ENERGY)
 
     assert decoded["active_power_import_total"] == 2**40
     assert decoded["reactive_power_export_total"] == 2**40 + 3
@@ -565,6 +594,54 @@ def test_kaifa_list_1_must_be_a_number() -> None:
 
     with pytest.raises(ValueError, match="must be a number"):
         kaifa.decode_frame_content(kaifa_message(frames.octet_string("KFM_001")))
+
+
+def test_kaifa_list_1_takes_a_negative_number() -> None:
+    decoded = kaifa.decode_frame_content(kaifa_message(frames.double_long(-1)))
+
+    assert decoded["active_power_import"] == -1
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        kaifa_message(frames.boolean(True)),
+        kaifa_list_2_single_phase(current=frames.boolean(True)),
+        frames.data_notification(
+            b"\x02\x02" + frames.obis("1.0.31.7.0.255") + frames.boolean(True)
+        ),
+    ],
+    ids=["list-1", "value-list", "obis-list"],
+)
+def test_kaifa_boolean_value_is_rejected(message: bytes) -> None:
+    with pytest.raises(construct.ConstructError):
+        kaifa.decode_frame_content(message)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        kaifa_list_2_single_phase(current=frames.double_long(-1234)),
+        frames.data_notification(
+            b"\x02\x02" + frames.obis("1.0.31.7.0.255") + frames.double_long(-1234)
+        ),
+    ],
+    ids=["value-list", "obis-list"],
+)
+def test_kaifa_negative_value_is_scaled(message: bytes) -> None:
+    assert kaifa.decode_frame_content(message)["current_l1"] == -1.234
+
+
+@pytest.mark.xfail(
+    reason="a value that is not a date-time is kept as the meter time", strict=True
+)
+def test_kaifa_obis_list_rejects_meter_time_that_is_not_a_date_time() -> None:
+    message = frames.data_notification(
+        b"\x02\x02" + frames.obis("0.0.1.0.0.255") + frames.double_long_unsigned(5)
+    )
+
+    with pytest.raises((ValueError, construct.ConstructError)):
+        kaifa.decode_frame_content(message)
 
 
 def test_kamstrup_list_version_with_obis_code_is_rejected() -> None:
