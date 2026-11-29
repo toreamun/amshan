@@ -11,16 +11,17 @@ Meters send DLMS/COSEM data in HDLC frame format type 3 (Green Book Ed. 9, 8.4.1
   the flags (8.4.1.3). The reader does not join segmented frames.
 - When frames are sent back to back, one flag closes a frame and opens the next
   (8.4.1.2).
-- The header check sequence (HCS) covers the header and the frame check sequence
-  (FCS) the whole frame between the flags (8.4.1.6, 8.4.1.8). Both are the 16 bit
-  FCS in ``han.fastframecheck`` (8.5).
+- The header check sequence (HCS) covers the header, and the frame check sequence
+  (FCS) the frame between the flags except the FCS itself (8.4.1.6, 8.4.1.8). Both
+  are the 16 bit FCS in ``han.fastframecheck`` (8.5). A frame without information
+  field has only the FCS, where the HCS would be (8.4.1.6).
 
 See docs/references.md for the documents referred to.
 
 Framing, octet stuffing and the abort sequence
 ----------------------------------------------
-HDLC frames start and end with the flag octet 0x7E. In HDLC with *octet stuffing*
-(ISO/IEC 13239, e.g. PPP) the sender replaces 0x7E and 0x7D in the data with 0x7D
+HDLC frames start and end with the flag octet 0x7E. With *octet stuffing* (RFC
+1662, 4.2, as in PPP) the sender replaces 0x7E and 0x7D in the data with 0x7D
 followed by the octet XOR 0x20, so a flag can only appear at frame boundaries.
 In that scheme 0x7D directly followed by a flag can never be data, and it is used
 as the *abort sequence*: the sender aborts a frame by sending 0x7D 0x7E and the
@@ -33,88 +34,70 @@ length in the frame format field. The Green Book selects "non-basic frame format
 transparency" from ISO/IEC 13239 (Green Book Ed. 9, 8.1.2), which we read as no
 octet stuffing (the term is defined in ISO/IEC 13239, which we have not read).
 Other meters or new firmware may still behave differently, so this is
-configurable. ``use_octet_stuffing=False`` is the default
-because it matches the meters seen so far. Use ``use_octet_stuffing=True`` for a
-meter that escapes 0x7E and 0x7D in the data.
+configurable. ``use_octet_stuffing=False`` is the default because it matches the
+meters seen so far. Use ``use_octet_stuffing=True`` for a meter that escapes 0x7E
+and 0x7D in the data.
 
 The abort sequence is part of octet stuffing. It is used when both
 ``use_octet_stuffing`` and ``use_abort_sequence`` are true: a frame aborted with
-0x7D 0x7E is then silently discarded. With octet stuffing but without the abort
-sequence, the dangling 0x7D is dropped and the frame goes through the normal
-length and frame check (an aborted frame normally fails them). Without octet
-stuffing there is no abort sequence, because a valid frame may end with 0x7D
-(for example as the last octet of the frame check sequence), so
-``use_abort_sequence`` has no effect.
+0x7D 0x7E is then discarded. With octet stuffing but without the abort sequence,
+the dangling 0x7D is dropped and the frame goes through the normal length and frame
+check (an aborted frame normally fails them). Without octet stuffing there is no
+abort sequence, because a valid frame may end with 0x7D (for example as the last
+octet of the frame check sequence), so ``use_abort_sequence`` has no effect.
 
 Recovering after broken frames
 ------------------------------
 Without octet stuffing a flag inside a frame may be data, or the opening flag of
 the next frame after a frame that was cut short. The reader cannot tell at the flag,
-so it reads the flag as data while the frame is shorter than its length field says,
-and finds out from what follows:
+so it reads the flag as data while the frame is shorter than its length field says
+(see ``HdlcFrameReader._handle_flag_sequence`` for each decision at a flag), and
+finds out from what follows:
 
 - **The header cannot be right.** After each octet the header read so far is
   checked: the first octet must have frame format type 3, the frame length must not
-  be shorter than the shortest frame, the two addresses must end within five
-  octets (the client address is one octet and the server address one, two or four,
-  8.4.2.2; only the sum is checked), and the HCS must be correct. A header that fails is given up at
-  once, so the frames after it are not swallowed until its length has passed.
+  be shorter than the shortest frame, the addresses must end within the longest the
+  Green Book allows (see ``MAX_ADDRESSES_END``), and the HCS must be correct. A
+  header that fails is given up at once, so the frames after it are not swallowed
+  until its length has passed.
 - **The frame passes its length,** or ends at its length with a bad frame check
   sequence.
 
 The reader then reads the octets of the broken frame again from the first flag
-inside it, so frames it had swallowed are not lost, only returned later. Without
-octet stuffing a frame can only be found too short at a flag when it has reached or
-passed its length before the end of its header; it is read again in the same way.
+inside it (``_rescan``), so frames it had swallowed are not lost, only returned
+later. Without octet stuffing a frame can only be found too short at a flag when it
+has reached or passed its length before the end of its header; it is read again in
+the same way.
 
 What callers get (``read`` returns frames with correct and incorrect checksum):
 
 - A frame whose header is complete and that ends at its length is returned, valid or
-  not, so the same octets can give one invalid and one valid frame.
+  not, so the same octets can give one invalid and one valid frame. A frame is only
+  valid when its header check is right as well as its frame check.
 - A header given up after it was read far enough to look like a frame (wrong HCS,
-  addresses too long) is returned as an invalid frame, unless that rejected header
-  holds a flag read as header data (the flag then most likely ended a frame that
-  was too short). It is returned in the read call that completes the header.
+  addresses too long) is returned as an invalid frame, unless it holds a flag read
+  as header data (the flag then most likely ended a frame that was too short). It
+  is returned by the read call that reads the octet at which it is given up.
 - Octets rejected at the first two octets of a header (not frame format type 3,
   length shorter than the shortest frame), frames found too short, frames that
-  passed their length or the maximum frame length, and rejected headers holding a
+  passed their length or the maximum frame length, and given-up headers holding a
   flag read as header data are not returned. They are logged at debug level with
-  the reason. Noise after a closing flag is logged as a rejected header.
-- Octets between frames (before the next flag) and extra flags between frames are
-  skipped without logging.
+  the reason; octets after a closing flag that do not start a frame are logged as
+  a header given up.
+- Octets skipped while hunting for a flag (before the first flag, and after a frame
+  or header that was discarded) are logged at debug level with their count. Extra
+  flags between frames are skipped without logging.
 
-Cases that need a timeout: a frame cut short after a header that is right keeps its
-length, so the next frame comes only when that length has been reached or passed,
-and not at all if the data stops. A header cut just before its last HCS octet, when
-that octet is 0x7E, is completed with a correct HCS by the opening flag of the next
-frame, and is a case of this.
+The reader has no timeout; these cases need one in the caller: a frame cut short
+after a header that is right keeps its length, so the next frame comes only when
+that length has been reached or passed, and not at all if the data stops. A header
+cut just before its last HCS octet, when that octet is 0x7E, is completed with a
+correct HCS by the opening flag of the next frame, and is a case of this.
 
-With octet stuffing (``use_octet_stuffing=True``) a flag always ends a frame, the
-header is not checked early, and frames of the wrong length are returned as
-invalid.
-
-How the reader decides at a flag
---------------------------------
-``_handle_flag_sequence`` tries these in order; the order matters, as each test
-assumes the ones before it failed:
-
-1. Hunting (no frame started): the flag opens a frame.
-2. Octet stuffing with abort sequence, after a Control Escape: the frame is aborted.
-3. Nothing read yet: the flag is one of several between frames and is skipped.
-4. No octet stuffing, header not complete and the frame shorter than its length (or
-   the flag is the second octet of the frame format field): the flag is header data.
-5. Header not complete: the frame is too short. With octet stuffing the flag opens a
-   new frame; without, the frame is read again from the first flag inside it.
-6. Octet stuffing: the flag ends the frame.
-7. The frame is at its length: the flag ends the frame.
-8. The frame has passed its length: it is broken and read again.
-9. Otherwise (shorter than its length): the flag is data.
-
-Progress
---------
-Reading again (``_rescan``) puts back the octets from the first flag inside the
-discarded frame, but never its opening flag, so every rescan consumes at least one
-octet and the reader cannot loop.
+With octet stuffing (``use_octet_stuffing=True``) a flag always ends a frame and the
+header is not checked early. Frames of the wrong length are returned as invalid;
+frames too short to hold a header, and with ``use_abort_sequence`` aborted frames,
+are discarded.
 """
 
 from __future__ import annotations
@@ -135,10 +118,11 @@ FRAME_FORMAT_LENGTH = 2
 FRAME_FORMAT_TYPE_3 = 0b1010
 # The control field follows the frame format field and the two addresses. One of them
 # is the client address, one octet, and the other the server address, one, two or
-# four octets (Green Book Ed. 9, 8.4.2.2), so the addresses end within this many
-# octets. Only the sum is checked, not each address.
+# four octets (Green Book Ed. 9, 8.4.2.2), so the addresses end within the first
+# this many octets after the opening flag. Only the sum is checked, not each address.
 MAX_ADDRESSES_END = FRAME_FORMAT_LENGTH + 1 + 4
-# The shortest frame: frame format, two one-octet addresses, control and FCS.
+# The shortest frame: frame format, two one-octet addresses, control and FCS. A frame
+# without information field has no HCS (Green Book Ed. 9, 8.4.1.6).
 MIN_FRAME_LENGTH = FRAME_FORMAT_LENGTH + 1 + 1 + 1 + 2
 
 
@@ -294,11 +278,9 @@ class HdlcFrameHeader:
 
     def _get_address(self, position: int) -> bytes | None:
         """Get variable length address from position."""
-        # As specified in ISO/IEC 13239:2002, 4.7.1, The address field range can be extended by reserving the first
-        # transmitted bit (low-order) of each address octet which would then be set to binary zero to indicate that
-        # the following octet is an extension of the address field. The format of the extended octet(s) shall be the
-        # same as that of the first octet. Thus, the address field may be recursively extended. The last octet of an
-        # address field is indicted by setting the low-order bit to binary one.
+        # An address is extended octet by octet: a low-order bit of 0 means another
+        # address octet follows, and 1 marks the last octet (Green Book Ed. 9, 8.4.2.1,
+        # which refers to ISO/IEC 13239:2002, 4.7.1).
 
         if len(self._frame) > position:
             adr = bytearray()
@@ -332,8 +314,9 @@ class HdlcFrame(MeterMessageBase):
     """
     Use this class to read HDLC frames by calling append for each byte.
 
-    is_good is true when checksum is ok. This can be the case both when header is read
-    and when done reading information.
+    is_good_ffc is true when the frame check sequence over the octets appended so far
+    is right. This can be the case both when the header is read and when the whole
+    frame is read.
     """
 
     def __init__(self) -> None:
@@ -367,7 +350,7 @@ class HdlcFrame(MeterMessageBase):
 
     @property
     def is_valid(self) -> bool:
-        """Return True when valitation (checksum etc.) is successfull."""
+        """Return True when the frame has its length and right header and frame checks."""
         # The header must have been read and checked: a frame given up at its header
         # can have a correct FCS by chance. For a frame without information field the
         # check is that of its FCS.
@@ -382,7 +365,7 @@ class HdlcFrame(MeterMessageBase):
         """
         Return frame data bytes.
 
-        Data has been unescaped when the reader uses octet frame stuffing (see constructor).
+        Data has been unescaped when the reader uses octet stuffing (see HdlcFrameReader).
         """
         return bytes(self._frame_data)
 
@@ -428,7 +411,7 @@ class HdlcFrame(MeterMessageBase):
 
 
 class HdlcFrameReader(MeterReaderBase[HdlcFrame]):
-    """Use this class to HDLC-frames as stream of bytes."""
+    """Use this class to read HDLC frames from a stream of bytes."""
 
     # The Control Escape octet is defined as binary 01111101 (hexadecimal 0x7d)
     CONTROL_ESCAPE: int = 0x7D
@@ -480,7 +463,7 @@ class HdlcFrameReader(MeterReaderBase[HdlcFrame]):
         """
         Call this function to read chunks of bytes.
 
-        :param data_chunk: next bytes to parsed.
+        :param data_chunk: next bytes to parse.
         :return: frames that are complete, with correct and incorrect checksum, and
             headers given up that looked like a frame (see the module docstring).
         """
@@ -550,6 +533,25 @@ class HdlcFrameReader(MeterReaderBase[HdlcFrame]):
         return frame_complete
 
     def _handle_flag_sequence(self) -> bool:
+        """Decide what a flag means. Return True when it ends a complete frame.
+
+        The cases are tried in this order, and each assumes the ones before failed:
+
+        1. Hunting (no frame started): the flag opens a frame.
+        2. Octet stuffing with abort sequence, after a Control Escape: the frame is
+           aborted.
+        3. Nothing read yet: the flag is one of several between frames and is skipped.
+        4. No octet stuffing, header not complete and the frame shorter than its length
+           (or the flag is the second octet of the frame format field): the flag is
+           header data.
+        5. Header not complete: the frame is too short. With octet stuffing the flag
+           opens a new frame; without, the frame is read again from the first flag
+           inside it.
+        6. Octet stuffing: the flag ends the frame.
+        7. The frame is at its length: the flag ends the frame.
+        8. The frame has passed its length: it is broken and read again.
+        9. Otherwise (shorter than its length): the flag is data.
+        """
         frame_complete = False
 
         if self._frame is None:
@@ -574,11 +576,13 @@ class HdlcFrameReader(MeterReaderBase[HdlcFrame]):
 
         elif not self._use_octet_stuffing and self._flag_may_be_header_data():
             # Without octet stuffing 0x7E may be an octet of the header (frame length,
-            # address, control or HCS). The length field says the frame goes on.
+            # address, control or HCS). The length field says the frame goes on, or is
+            # not complete yet (the flag is its second octet).
             self._append_to_frame(self.FLAG_SEQUENCE)
 
         elif self._frame.header.header_check_sequence is None:
-            # Frames which are too short are silently discarded, and not counted as a FCS error.
+            # A frame that ends before its header is complete is discarded (logged at
+            # debug level), not returned.
             # The flag may be the opening flag of the next frame (a truncated frame has no
             # closing flag of its own), so it starts a new frame. Without octet stuffing
             # the frame may have read flags as header data, so it is read again from the
@@ -595,7 +599,7 @@ class HdlcFrameReader(MeterReaderBase[HdlcFrame]):
                 self._rescan(closing_flag=True)
 
         elif self._use_octet_stuffing:
-            # Control Escape is never in content when using octet stuffing
+            # With octet stuffing a flag is never data, so it ends the frame.
             frame_complete = True
 
         elif self._frame.is_expected_length:
@@ -631,8 +635,9 @@ class HdlcFrameReader(MeterReaderBase[HdlcFrame]):
         :return: the frame given up, when its header was read far enough to look like a
             frame (wrong HCS, addresses too long) and it holds no flag read as header
             data, else None. A flag in the header most likely ended a frame that was too
-            short, and too short frames are discarded silently. Octets rejected at the
-            first two octets are noise and are only logged.
+            short, and too short frames are not returned. Octets rejected at the first
+            two octets are noise. All are logged at debug level. Always None with octet
+            stuffing, where headers are not checked early.
         """
         frame = self._frame
         if self._use_octet_stuffing or frame is None:
@@ -662,8 +667,9 @@ class HdlcFrameReader(MeterReaderBase[HdlcFrame]):
 
     def _flag_may_be_header_data(self) -> bool:
         """Return True when a flag before the end of the header may be header data."""
-        # The first octet has been checked by _give_up_broken_header (format type 3),
-        # so with one octet read the flag is the second octet of the frame format.
+        # With one octet read the flag is the second octet of the frame format; the
+        # first has passed the format type check in _give_up_broken_header, so the
+        # frame is plausible.
         frame = cast(HdlcFrame, self._frame)
         return frame.header.header_check_sequence is None and (
             len(frame) < FRAME_FORMAT_LENGTH
@@ -750,7 +756,7 @@ class _ReaderBuffer:
         self._buffer.extend(data_chunk)
 
     def unread(self, data: bytes) -> None:
-        """Put bytes back so that they are read next, before the unread bytes."""
+        """Put bytes back so that they are read next, before the bytes not read yet."""
         start = self._buffer_pos - len(data)
         if start >= 0 and self._buffer[start : self._buffer_pos] == data:
             # The usual case: the octets just read. Moving back avoids inserting in
@@ -772,7 +778,8 @@ class _ReaderBuffer:
         """
         # Only the position moves. Copying the rest of the buffer here would make
         # reading a large chunk of noise quadratic, as hunting starts once per
-        # rejected header. Read octets are trimmed when the chunk has been read.
+        # rejected header. Read octets are trimmed after each frame and when the chunk
+        # has been read.
         flag_pos = self._buffer.find(HdlcFrameReader.FLAG_SEQUENCE, self._buffer_pos)
         new_pos = flag_pos if flag_pos >= 0 else len(self._buffer)
         skipped = new_pos - self._buffer_pos

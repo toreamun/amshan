@@ -914,9 +914,9 @@ def test_dangling_escape_before_flag_does_not_corrupt_next_frame() -> None:
 
 # Recovery after a broken frame: the reader must resynchronise on the flag that ends it.
 # Without octet stuffing a truncated frame has no closing flag of its own: the flag that
-# "ends" it is the opening flag of the next frame. Today that flag is either read as data
-# (truncated after the length field; the reader waits until MAX_FRAME_LENGTH) or skipped
-# by hunt mode (truncated before the header is complete), so following frames are lost.
+# "ends" it is the opening flag of the next frame. The reader reads that flag as data
+# and finds out later that the frame is broken (see the module docstring of han.hdlc);
+# these tests check that the frames after it are not lost.
 
 
 def _aidon_frame() -> bytes:
