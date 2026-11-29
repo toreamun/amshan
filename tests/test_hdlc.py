@@ -1035,6 +1035,17 @@ def test_header_given_up_is_returned_as_invalid_frame(broken: bytes) -> None:
     assert read[1].as_bytes == frame[1:-1]
 
 
+@pytest.mark.xfail(reason="a server address of five octets is accepted", strict=True)
+def test_server_address_longer_than_four_octets_is_given_up() -> None:
+    """The client address is one octet and the server address at most four."""
+    information = frames.data_notification(frames.aidon_list())
+    long_address = frames.hdlc_frame(information, source=b"\x02\x02\x02\x02\x03")
+
+    read = hdlc.HdlcFrameReader(use_octet_stuffing=False).read(long_address)
+
+    assert _valid(read) == []
+
+
 def test_frames_after_header_with_wrong_hcs_are_not_delayed() -> None:
     frame = _aidon_frame()
     # A header claiming 2047 octets, but with a wrong HCS, so its length is not
