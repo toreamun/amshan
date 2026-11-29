@@ -813,7 +813,6 @@ class TestReaderBuffer:
         assert buffer._buffer is data
         assert self._rest(buffer) == b"\x7e\x03"
 
-    @pytest.mark.xfail(reason="unread inserts in the middle of the buffer", strict=True)
     def test_unread_of_octets_just_read_does_not_copy(self) -> None:
         """Reading again starts once per rejected header, so a copy would be quadratic."""
         buffer = self._filled(b"\x01\x02\x7e\x03", popped=3)

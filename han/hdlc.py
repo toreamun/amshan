@@ -667,7 +667,14 @@ class _ReaderBuffer:
 
     def unread(self, data: bytes) -> None:
         """Put bytes back so that they are read next, before the unread bytes."""
-        self._buffer[self._buffer_pos : self._buffer_pos] = data
+        start = self._buffer_pos - len(data)
+        if start >= 0 and self._buffer[start : self._buffer_pos] == data:
+            # The usual case: the octets just read. Moving back avoids inserting in
+            # the middle of the buffer, which shifts the rest and would make reading a
+            # large chunk of noise quadratic.
+            self._buffer_pos = start
+        else:
+            self._buffer[self._buffer_pos : self._buffer_pos] = data
 
     def trim_buffer_to_current_position(self) -> None:
         """Trim buffer to current position."""
