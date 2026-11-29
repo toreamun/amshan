@@ -7,6 +7,7 @@ from datetime import datetime
 import construct
 import pytest
 
+import tests.test_kaifa
 from han import kamstrup
 from tests import frames
 from tests.assert_utils import assert_apdu, assert_obis_element
@@ -914,3 +915,21 @@ def test_kamstrup_null_data_for_missing_objects() -> None:
 
     assert decoded["current_l1"] == pytest.approx(12.34)
     assert decoded["voltage_l1"] == 230
+
+
+@pytest.mark.xfail(
+    reason="Kamstrup decoder accepts Kaifa lists (the whole message is not required)",
+    strict=True,
+)
+@pytest.mark.parametrize(
+    "llc_pdu",
+    [
+        tests.test_kaifa.no_list_1,
+        tests.test_kaifa.no_list_2,
+        tests.test_kaifa.no_list_3,
+    ],
+    ids=["list-1", "list-2", "list-3"],
+)
+def test_decode_frame_content_rejects_kaifa_list(llc_pdu: bytes) -> None:
+    with pytest.raises((construct.ConstructError, ValueError)):
+        kamstrup.decode_frame_content(llc_pdu)
