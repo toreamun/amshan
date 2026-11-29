@@ -163,7 +163,8 @@ def _in_range(ctx: construct.Container) -> bool:
 def _to_datetime(ctx: construct.Container) -> datetime.datetime | None:
     """Return the point in time of a date-time, or None when it is not one.
 
-    It is not one when year, month, day of month, hour, minute or second is not
+    It is not one when the clock status says the value is invalid (as with a clock that
+    is not set), when year, month, day of month, hour, minute or second is not
     specified, when month or day of month is a special value (a pattern for repeated
     dates or times), when a part is out of range, or when the date does not exist or
     is out of the years Python can hold. The datetime has no time zone when the
@@ -175,6 +176,7 @@ def _to_datetime(ctx: construct.Container) -> datetime.datetime | None:
         or ctx.month in _SPECIAL_MONTHS_AND_DAYS
         or ctx.day_of_month in _SPECIAL_MONTHS_AND_DAYS
         or not _in_range(ctx)
+        or (ctx.clock_status is not None and ctx.clock_status.invalid_value)
     ):
         return None
     try:
@@ -293,10 +295,12 @@ def date_time_value(value: Any) -> datetime.datetime | None:
         msg = f"Not a COSEM date-time: {value!r}"
         raise ValueError(msg)
     time: datetime.datetime | None = value.datetime
-    if time is None:
+    if time is None or (value.clock_status and value.clock_status.doubtful_value):
         _LOGGER.debug(
-            "Date-time is not a point in time and is left out: %s",
+            "Date-time %s: %s, clock status %s",
+            "is not a point in time and is left out" if time is None else "is doubtful",
             tuple(value[part] for part in _DATE_TIME_PARTS),
+            value.clock_status_byte,
         )
     return time
 
