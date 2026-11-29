@@ -18,6 +18,7 @@ import tests.test_kaifa
 import tests.test_kamstrup
 from han import aidon, autodecoder, kaifa, kamstrup
 from han.autodecoder import AutoDecoder
+from han.common import DlmsMessage
 from han.dlde import DataReadout
 from tests import frames
 
@@ -772,3 +773,47 @@ def test_rejected_message_leaves_no_more_cyclic_garbage_than_the_decoders() -> N
     autodecoder = _cyclic_garbage(lambda: AutoDecoder().decode_message_payload(payload))
 
     assert autodecoder <= decoders
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="construct.Select in the Kaifa decoder takes the error as a rejection",
+)
+def test_unexpected_error_inside_the_kaifa_decoder_is_logged(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # A time with second not specified makes the date-time conversion fail.
+    message = frames.data_notification(
+        frames.structure(frames.double_long_unsigned(1234)),
+        cosem_date_time(second=0xFF),
+    )
+
+    with caplog.at_level(logging.DEBUG, logger="han.autodecoder"):
+        AutoDecoder().decode_message_payload(message)
+
+    assert any("Kaifa_frame" in w for w in _warnings(caplog))
+
+
+@pytest.mark.xfail(strict=True, reason="an empty message is not logged")
+def test_empty_message_is_logged_at_debug_level(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.DEBUG, logger="han.autodecoder"):
+        assert AutoDecoder().decode_message(DlmsMessage(b"")) is None
+
+    assert caplog.records
+
+
+class _MessageWithBrokenPayload(DlmsMessage):
+    @property
+    def payload(self) -> bytes | None:
+        raise AttributeError("bug")
+
+
+@pytest.mark.xfail(
+    raises=AttributeError,
+    strict=True,
+    reason="the payload of the message is read outside the protection",
+)
+def test_error_reading_the_payload_is_not_raised() -> None:
+    assert AutoDecoder().decode_message(_MessageWithBrokenPayload(b"x")) is None
