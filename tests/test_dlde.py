@@ -747,11 +747,6 @@ def test_is_valid_of_invalid_p1_readout_does_not_log(
     assert caplog.records == []
 
 
-@pytest.mark.xfail(
-    reason="the reason a readout is invalid is not logged",
-    strict=True,
-    raises=AssertionError,
-)
 def test_reason_for_invalid_readout_is_logged(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

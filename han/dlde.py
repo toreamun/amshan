@@ -188,15 +188,27 @@ class DataReadout(MeterMessageBase):
 
     @property
     def is_valid(self) -> bool:
-        """Return True when valitation (checksum etc.) is successfull."""
+        """
+        Return True when the readout is valid.
+
+        It must be ASCII, its identification and end lines must parse, and its CRC
+        must match the end line when the end line has one (a readout without CRC is
+        valid).
+        """
+        return self._invalid_reason() is None
+
+    def _invalid_reason(self) -> str | None:
+        """Return why the readout is not valid, or None when it is."""
         if not self._readout.isascii():
-            return False
+            return "non-ASCII byte"
         try:
             expected_checksum = self.expected_checksum
             self._ident = self.identification_line
-        except ValueError:
-            return False
-        return expected_checksum is None or self._calculated_crc == expected_checksum
+        except ValueError as ex:
+            return f"bad identification or end line: {ex}"
+        if expected_checksum is not None and self._calculated_crc != expected_checksum:
+            return f"CRC is {self._calculated_crc:04X}, end line has {expected_checksum:04X}"
+        return None
 
     @property
     def as_bytes(self) -> bytes:
@@ -336,7 +348,13 @@ class ModeDReader(MeterReaderBase[DataReadout]):
 
         if ident is None and line[0] == END_CHARACTER_HEX:
             readout = DataReadout(bytes(self._raw_data))
-            _LOGGER.debug("Readout received:\n%s", readout)
+            if _LOGGER.isEnabledFor(logging.DEBUG):
+                reason = readout._invalid_reason()
+                _LOGGER.debug(
+                    "Readout received%s:\n%s",
+                    f", invalid ({reason})" if reason else "",
+                    readout,
+                )
             self._raw_data.clear()
             return readout
         return None

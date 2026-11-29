@@ -1300,11 +1300,6 @@ def test_header_given_up_with_a_correct_fcs_is_not_valid() -> None:
     ]
 
 
-@pytest.mark.xfail(
-    reason="the octets of a frame with a bad FCS are not logged",
-    strict=True,
-    raises=AssertionError,
-)
 def test_frame_with_bad_fcs_is_logged_with_its_octets(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -1317,11 +1312,6 @@ def test_frame_with_bad_fcs_is_logged_with_its_octets(
     assert broken[1:-1].hex() in caplog.text
 
 
-@pytest.mark.xfail(
-    reason="octets skipped after a header given up are not logged",
-    strict=True,
-    raises=AssertionError,
-)
 def test_octets_skipped_after_a_header_given_up_are_logged(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
