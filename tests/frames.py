@@ -80,6 +80,26 @@ def double_long(value: int) -> bytes:
     return b"\x05" + value.to_bytes(4, "big", signed=True)
 
 
+def boolean(value: bool) -> bytes:
+    """Encode a COSEM boolean (type 3)."""
+    return b"\x03" + (b"\x01" if value else b"\x00")
+
+
+def unsigned(value: int) -> bytes:
+    """Encode a COSEM unsigned (type 17, 8 bit)."""
+    return b"\x11" + value.to_bytes(1, "big")
+
+
+def long64(value: int) -> bytes:
+    """Encode a COSEM long64 (type 20, signed 64 bit)."""
+    return b"\x14" + value.to_bytes(8, "big", signed=True)
+
+
+def long64_unsigned(value: int) -> bytes:
+    """Encode a COSEM long64-unsigned (type 21)."""
+    return b"\x15" + value.to_bytes(8, "big")
+
+
 def long_unsigned(value: int) -> bytes:
     """Encode a COSEM long-unsigned (type 18)."""
     return b"\x12" + value.to_bytes(2, "big")
