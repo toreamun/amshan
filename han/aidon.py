@@ -78,7 +78,8 @@ def _normalize_parsed_items(
         if element_name == obis_map.FIELD_METER_DATETIME or hasattr(
             measure.content, "datetime"
         ):
-            # A date-time that is not a point in time (a part not specified) is left out.
+            # A date-time that is not a point in time is left out; a value that is not a
+            # date-time where the meter time should be rejects the message.
             if (time := cosem.date_time_value(measure.content)) is not None:
                 dictionary[element_name] = time
         elif isinstance(measure.content, str):

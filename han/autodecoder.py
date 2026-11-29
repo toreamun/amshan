@@ -34,6 +34,10 @@ class AutoDecoder:
     type, then at debug level. ``MemoryError`` and ``RecursionError`` are raised.
     Errors inside ``construct.Select`` and ``construct.GreedyRange`` are caught by
     construct itself and end up as rejections.
+
+    ``decode_message`` logs an empty message at debug level. A payload that cannot be
+    read because of invalid data is logged at debug level; any other error reading it
+    is logged with its traceback, a warning the first time for each message class.
     """
 
     # The family of a decoder (the manufacturer, or the format for P1) is the part of
@@ -57,7 +61,8 @@ class AutoDecoder:
         # Manufacturer of the last message only one decoder could decode.
         self.__known_family: str | None = None
         # What has already been logged as a warning (an unexpected error by decoder and
-        # error type, or a set of decoders that accepted the same message).
+        # error type, an error reading the payload by message class, or a set of
+        # decoders that accepted the same message).
         self.__warned: set[tuple[object, ...]] = set()
 
     @property
@@ -86,7 +91,8 @@ class AutoDecoder:
         Decode meter message as a dictionary.
 
         Every decoder is tried; see the class docstring for which result is used.
-        :rtype: dictionary or None if none of the decoders worked.
+        :rtype: dictionary, or None if the message is empty, its payload cannot be read,
+            or none of the decoders worked.
         """
         try:
             payload = message.payload

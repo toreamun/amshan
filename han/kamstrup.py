@@ -7,7 +7,8 @@ and the examples in 3; the objects and their order are also in Kamstrup V0001). 
 message has no scaler (Kamstrup 5512-2584, 5), so the scalers are tables in this module:
 currents in 0.01 A, or in mA for CT meters, and energy in 10 Wh and 10 varh (Kamstrup
 5512-2441, 2.7 and 2.8). An object that a meter variant does not have is sent as
-null-data in its place (2.9).
+null-data in its place (2.9). The time in the header, when it is a point in time,
+replaces the clock in the list.
 
 Another list, "DLMS push 1" (Kamstrup 5512-2584, 5.2), as seen from Danish meters, has
 more OBIS codes than the Norwegian ones; those with no field name are keyed by their

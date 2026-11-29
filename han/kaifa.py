@@ -14,6 +14,10 @@ of 9 and 14 elements. The message has no scaler: currents are in mA and voltages
 Other Kaifa meters, as in Sweden, push a structure of OBIS codes and values; such a
 list is decoded by its OBIS codes, with the same _FIELD_SCALING.
 
+Null-data as a value means the object is not there and is left out. The meter time is
+the clock in the list, or else the time in the header (lists without OBIS codes only);
+a date-time that is not a point in time is left out.
+
 See docs/references.md for the documents referred to.
 """
 
