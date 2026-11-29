@@ -131,11 +131,6 @@ def date_time(
     )
 
 
-NOT_A_TIME_POINT = pytest.mark.xfail(
-    reason="a date-time that is not a point in time makes the parsing fail", strict=True
-)
-
-
 @pytest.mark.parametrize(
     ("encoded", "part", "value"),
     [
@@ -151,7 +146,6 @@ NOT_A_TIME_POINT = pytest.mark.xfail(
         pytest.param(date_time(second=0xFF), "second", None, id="second-not-specified"),
     ],
 )
-@NOT_A_TIME_POINT
 def test_date_time_that_is_not_a_point_in_time_has_no_datetime(
     encoded: bytes, part: str, value: int | None
 ) -> None:
@@ -185,13 +179,6 @@ def test_date_time_at_the_limits_has_datetime(encoded: bytes) -> None:
     assert isinstance(cosem.DateTime.parse(encoded).datetime, datetime.datetime)
 
 
-OUT_OF_RANGE_IS_ACCEPTED = pytest.mark.xfail(
-    raises=pytest.fail.Exception,
-    reason="a value out of range is not checked by the date-time itself",
-    strict=True,
-)
-
-
 @pytest.mark.parametrize(
     "encoded",
     [
@@ -201,12 +188,8 @@ OUT_OF_RANGE_IS_ACCEPTED = pytest.mark.xfail(
         pytest.param(date_time(day=0), id="day-0"),
         pytest.param(date_time(day=32), id="day-32"),
         pytest.param(date_time(day=0xE0), id="day-reserved"),
-        pytest.param(
-            date_time(day_of_week=0), id="day-of-week-0", marks=OUT_OF_RANGE_IS_ACCEPTED
-        ),
-        pytest.param(
-            date_time(day_of_week=8), id="day-of-week-8", marks=OUT_OF_RANGE_IS_ACCEPTED
-        ),
+        pytest.param(date_time(day_of_week=0), id="day-of-week-0"),
+        pytest.param(date_time(day_of_week=8), id="day-of-week-8"),
         pytest.param(date_time(hour=24), id="hour-24"),
         pytest.param(date_time(minute=60), id="minute-60"),
         pytest.param(date_time(second=60), id="second-60"),
@@ -214,12 +197,10 @@ OUT_OF_RANGE_IS_ACCEPTED = pytest.mark.xfail(
         pytest.param(
             date_time(deviation=-721),
             id="deviation-below",
-            marks=OUT_OF_RANGE_IS_ACCEPTED,
         ),
         pytest.param(
             date_time(deviation=721),
             id="deviation-above",
-            marks=OUT_OF_RANGE_IS_ACCEPTED,
         ),
     ],
 )
