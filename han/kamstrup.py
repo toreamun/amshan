@@ -28,6 +28,17 @@ Element: construct.Struct = construct.Struct(
 
 _LIST_VERSION_PREFIX = "Kamstrup_V"
 
+
+def _entries(element: construct.Container) -> int:
+    """Count the entries of an element as the length of the list does.
+
+    A Kamstrup list counts its list version as one entry, each OBIS code and value
+    as two, and each null-data octet for an object the meter does not have as one.
+    """
+    nulls = element._NullData.value
+    return (1 if element.obis is None else 2) + (len(nulls) if nulls else 0)
+
+
 NotificationBody: construct.Struct = construct.Struct(
     construct.Const(
         cosem.CommonDataTypes.structure, cosem.CommonDataTypes
@@ -45,6 +56,9 @@ NotificationBody: construct.Struct = construct.Struct(
             and str(ctx.list_items[0].value).startswith(_LIST_VERSION_PREFIX)
         )
     ),
+    # The elements are read until they end, so null-data or whole elements after the
+    # list would be read too.
+    construct.Check(lambda ctx: sum(_entries(e) for e in ctx.list_items) == ctx.length),
     construct.Terminated,  # nothing may follow the list
 )
 
