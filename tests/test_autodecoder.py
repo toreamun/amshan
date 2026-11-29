@@ -547,6 +547,41 @@ def test_message_with_time_that_is_not_a_point_in_time_is_decoded_without_it(
     assert "meter_datetime" not in decoded
 
 
+@pytest.mark.xfail(
+    raises=AttributeError,
+    reason="null-data in place of the time in the header makes the message fail",
+    strict=True,
+)
+@pytest.mark.parametrize(
+    ("decoder", "message"),
+    [
+        pytest.param(
+            kaifa.decode_frame_content,
+            frames.data_notification(
+                frames.structure(frames.double_long_unsigned(1234))
+            ),
+            id="kaifa",
+        ),
+        pytest.param(
+            kamstrup.decode_frame_content,
+            _header_with_time(b"\x00")
+            + tests.test_kamstrup.kamstrup_body(
+                "6841131BN243101040",
+                frames.obis("1.1.1.7.0.255") + frames.double_long_unsigned(1234),
+            ),
+            id="kamstrup",
+        ),
+    ],
+)
+def test_message_with_no_time_in_the_header_is_decoded_without_it(
+    decoder: Callable[[bytes], Any], message: bytes
+) -> None:
+    decoded = decoder(message)
+
+    assert decoded["active_power_import"] == 1234
+    assert "meter_datetime" not in decoded
+
+
 @pytest.mark.parametrize("length", [2, 8, 10, 12, 15, 17, 19])
 def test_kaifa_list_of_unknown_length_is_rejected(length: int) -> None:
     message = kaifa_message(frames.octet_string("KFM_001"), *kaifa_values(length - 1))
