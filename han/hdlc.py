@@ -425,7 +425,11 @@ class HdlcFrameReader(MeterReaderBase[HdlcFrame]):
 
         while self._buffer.is_available:
             frame_complete = self._read_next()
-            if frame_complete:
+            if not frame_complete:
+                given_up = self._give_up_broken_header()
+                if given_up is not None:
+                    frames_received.append(given_up)
+            else:
                 _LOGGER.debug(
                     "Frame of %s length %d received with %s checksum.",
                     "expected"
@@ -471,9 +475,6 @@ class HdlcFrameReader(MeterReaderBase[HdlcFrame]):
                 # Flags inside the frame (only without octet stuffing) may have opened
                 # frames that were swallowed, so read it again from the first of them.
                 self._rescan()
-
-        if not frame_complete and self._is_header_broken():
-            self._rescan()
 
         return frame_complete
 
@@ -545,17 +546,29 @@ class HdlcFrameReader(MeterReaderBase[HdlcFrame]):
 
         return frame_complete
 
-    def _is_header_broken(self) -> bool:
-        """Return True when the header read so far cannot be the start of a frame."""
-        # Without octet stuffing the length field is all that ends a frame. A header
-        # that cannot be right is given up at once, instead of trusting its length and
-        # swallowing the frames after it until the length has passed.
+    def _give_up_broken_header(self) -> HdlcFrame | None:
+        """Give up the frame when the header read so far cannot be the start of a frame.
+
+        Called after each octet that did not complete a frame. Without octet stuffing
+        the length field is all that ends a frame, so a header that cannot be right is
+        given up at once, instead of trusting its length and swallowing the frames
+        after it until the length has passed. Its octets are read again from the first
+        flag inside it.
+
+        :return: the frame given up, when its header was read far enough to look like a
+            frame (wrong HCS, addresses too long) and it holds no flag read as header
+            data, else None. A flag in the header most likely ended a frame that was too
+            short, and too short frames are discarded silently. Octets rejected at the
+            first two octets are noise and are only logged.
+        """
         frame = self._frame
         if self._use_octet_stuffing or frame is None:
-            return False
+            return None
         header = frame.header
+        looks_like_frame = False
         if header.is_header_good is not None:
             reason = None if header.is_header_good else "Wrong HCS"
+            looks_like_frame = True
         elif len(frame) == 1:
             is_type_3 = frame.as_bytes[0] >> 4 == FRAME_FORMAT_TYPE_3
             reason = None if is_type_3 else "Not frame format type 3"
@@ -564,16 +577,19 @@ class HdlcFrameReader(MeterReaderBase[HdlcFrame]):
             reason = None if is_long_enough else "Frame length too short"
         elif header.information_position is None and len(frame) > MAX_ADDRESSES_END:
             reason = "Address too long"
+            looks_like_frame = True
         else:
             reason = None
         if reason is None:
-            return False
-        _LOGGER.debug("%s. Discard frame: %s", reason, self._raw_frame_data.hex())
-        return True
+            return None
+        _LOGGER.debug("%s. Give up frame: %s", reason, self._raw_frame_data.hex())
+        returned = looks_like_frame and self.FLAG_SEQUENCE not in self._raw_frame_data
+        self._rescan()
+        return frame if returned else None
 
     def _flag_may_be_header_data(self) -> bool:
         """Return True when a flag before the end of the header may be header data."""
-        # The first octet has been checked by _is_header_broken (frame format type 3),
+        # The first octet has been checked by _give_up_broken_header (format type 3),
         # so with one octet read the flag is the second octet of the frame format.
         frame = cast(HdlcFrame, self._frame)
         return frame.header.header_check_sequence is None and (
