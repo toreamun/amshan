@@ -75,8 +75,8 @@ FRAME_FORMAT_LENGTH = 2
 FRAME_FORMAT_TYPE_3 = 0b1010
 # The control field follows the frame format field and the two addresses. One of them
 # is the client address, one octet, and the other the server address, one, two or
-# four octets (Green Book Ed. 9, 8.4.2.2), so a frame without a control field after
-# this many octets is broken.
+# four octets (Green Book Ed. 9, 8.4.2.2), so the addresses end within this many
+# octets. Only the sum is checked, not each address.
 MAX_ADDRESSES_END = FRAME_FORMAT_LENGTH + 1 + 4
 # The shortest frame: frame format, two one-octet addresses, control and FCS.
 MIN_FRAME_LENGTH = FRAME_FORMAT_LENGTH + 1 + 1 + 1 + 2
@@ -575,7 +575,7 @@ class HdlcFrameReader(MeterReaderBase[HdlcFrame]):
         elif len(frame) == FRAME_FORMAT_LENGTH:
             is_long_enough = cast(int, header.frame_length) >= MIN_FRAME_LENGTH
             reason = None if is_long_enough else "Frame length too short"
-        elif header.information_position is None and len(frame) > MAX_ADDRESSES_END:
+        elif header.information_position is None and len(frame) >= MAX_ADDRESSES_END:
             reason = "Address too long"
             looks_like_frame = True
         else:
