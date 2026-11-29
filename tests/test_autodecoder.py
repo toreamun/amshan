@@ -570,6 +570,32 @@ def test_message_with_no_time_in_the_header_is_decoded_without_it(
     assert "meter_datetime" not in decoded
 
 
+@pytest.mark.xfail(
+    raises=TypeError,
+    reason="a Kaifa null-data value is scaled as a number",
+    strict=True,
+)
+@pytest.mark.parametrize(
+    "message",
+    [
+        kaifa_list_2_single_phase(current=b"\x00"),
+        frames.data_notification(
+            b"\x02\x04"
+            + frames.obis("1.0.31.7.0.255")
+            + b"\x00"
+            + frames.obis("1.0.1.7.0.255")
+            + frames.double_long_unsigned(1234)
+        ),
+    ],
+    ids=["value-list", "obis-list"],
+)
+def test_kaifa_null_data_value_is_left_out(message: bytes) -> None:
+    decoded = kaifa.decode_frame_content(message)
+
+    assert "current_l1" not in decoded
+    assert decoded["active_power_import"] == 1234
+
+
 @pytest.mark.parametrize("length", [2, 8, 10, 12, 15, 17, 19])
 def test_kaifa_list_of_unknown_length_is_rejected(length: int) -> None:
     message = kaifa_message(frames.octet_string("KFM_001"), *kaifa_values(length - 1))
