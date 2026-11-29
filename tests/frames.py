@@ -70,6 +70,28 @@ def visible_string(text: str) -> bytes:
     return b"\x0a" + bytes([len(data)]) + data
 
 
+def date_time(
+    year: int = 2026,
+    month: int = 11,
+    day: int = 29,
+    day_of_week: int = 7,
+    hour: int = 18,
+    minute: int = 15,
+    second: int = 30,
+    hundredths: int = 0xFF,
+    deviation: int = -0x8000,
+    clock_status: int = 0,
+) -> bytes:
+    """Encode a COSEM date-time (12 octets with the length octet first, no tag)."""
+    return (
+        b"\x0c"
+        + year.to_bytes(2, "big")
+        + bytes([month, day, day_of_week, hour, minute, second, hundredths])
+        + deviation.to_bytes(2, "big", signed=True)
+        + bytes([clock_status])
+    )
+
+
 def double_long_unsigned(value: int) -> bytes:
     """Encode a COSEM double-long-unsigned (type 6)."""
     return b"\x06" + value.to_bytes(4, "big")
