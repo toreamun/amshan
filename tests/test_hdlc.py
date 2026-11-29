@@ -927,9 +927,11 @@ def test_too_short_frame_does_not_cost_the_next_frame(
 
 def test_frames_after_garbage_claiming_max_length_are_recovered() -> None:
     frame = _aidon_frame()
-    # A complete header (format field claiming 2047 octets, addresses, control, HCS),
-    # so the following frames are swallowed until the maximum length is reached.
-    garbage = b"\x7e\xa7\xff\x41\x08\x83\x13\x00\x00"
+    # A complete header with a correct HCS (format field claiming 2047 octets,
+    # addresses, control), so the following frames are swallowed until the maximum
+    # length is reached.
+    header = b"\xa7\xff\x41\x08\x83\x13"
+    garbage = b"\x7e" + header + frames.checksum(header)
     filler = b"\x00" * (hdlc.HdlcFrame.MAX_FRAME_LENGTH + 10)
 
     reader = hdlc.HdlcFrameReader(use_octet_stuffing=False)
@@ -938,6 +940,63 @@ def test_frames_after_garbage_claiming_max_length_are_recovered() -> None:
     read = reader.read(filler + frame)
 
     assert _valid(read) == [frame[1:-1]] * 6
+
+
+def test_frame_without_information_field() -> None:
+    """A frame without information field has only an FCS, where the HCS would be."""
+    short = frames.hdlc_frame(b"")
+    broken = bytearray(short)
+    broken[-2] ^= 0xFF
+    frame = _aidon_frame()
+
+    read = hdlc.HdlcFrameReader(use_octet_stuffing=False).read(
+        short + bytes(broken) + frame
+    )
+
+    assert _valid(read) == [short[1:-1], frame[1:-1]]
+
+
+def test_shared_flags_across_chunks() -> None:
+    frame = _aidon_frame()
+    reader = hdlc.HdlcFrameReader(use_octet_stuffing=False)
+
+    read = [f for part in (frame[:-1], frame[:-1], frame) for f in reader.read(part)]
+
+    assert _valid(read) == [frame[1:-1]] * 3
+
+
+def test_large_chunk_of_noise_before_a_frame() -> None:
+    frame = _aidon_frame()
+
+    read = hdlc.HdlcFrameReader(use_octet_stuffing=False).read(
+        b"\x7e\x00" * 100_000 + frame
+    )
+
+    assert _valid(read) == [frame[1:-1]]
+
+
+@pytest.mark.xfail(reason="text between frames is read as a frame", strict=True)
+def test_text_between_frames_does_not_delay_them() -> None:
+    """Some meters may send an ASCII identification before each frame."""
+    frame = _aidon_frame()
+
+    read = hdlc.HdlcFrameReader(use_octet_stuffing=False).read(
+        (b"/ADN9 6534\r\n" + frame) * 3
+    )
+
+    assert _valid(read) == [frame[1:-1]] * 3
+
+
+@pytest.mark.xfail(reason="a wrong HCS is not checked", strict=True)
+def test_frames_after_header_with_wrong_hcs_are_not_delayed() -> None:
+    frame = _aidon_frame()
+    # A header claiming 2047 octets, but with a wrong HCS, so its length is not
+    # trusted.
+    garbage = b"\x7e\xa7\xff\x41\x08\x83\x13\x00\x00"
+
+    read = hdlc.HdlcFrameReader(use_octet_stuffing=False).read(garbage + frame * 5)
+
+    assert _valid(read) == [frame[1:-1]] * 5
 
 
 def test_valid_frame_inside_invalid_frame_is_recovered() -> None:
