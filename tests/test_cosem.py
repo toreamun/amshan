@@ -77,6 +77,15 @@ def test_field_rejects_value_cut_short() -> None:
         cosem.Field.parse(b"\x14" + bytes(7))
 
 
+CLOCK_STATUS_FLAGS = (
+    "invalid_value",
+    "doubtful_value",
+    "different_clock_base",
+    "invalid_clock_status",
+    "daylight_saving_active",
+)
+
+
 def date_time_with_clock_status(status: int) -> bytes:
     """A COSEM date-time (2019-12-16 07:59:40, no deviation) with the given clock status."""
     return bytes.fromhex("0c07e30c1001073b28ff8000") + bytes([status])
@@ -100,11 +109,14 @@ def test_clock_status_bit_sets_its_flag_alone(status: int, flag: str) -> None:
         name: value for name, value in clock_status.items() if not name.startswith("_")
     }
 
-    assert flags == {name: int(name == flag) for name in flags}
+    assert flags == {name: int(name == flag) for name in CLOCK_STATUS_FLAGS}
 
 
 def test_clock_status_not_specified_is_none() -> None:
-    parsed = cosem.DateTime.parse(date_time_with_clock_status(0xFF))
+    # Terminated: the clock status octet is read, so nothing is left.
+    parsed, _ = construct.Sequence(cosem.DateTime, construct.Terminated).parse(
+        date_time_with_clock_status(0xFF)
+    )
 
     assert parsed.clock_status is None
     assert parsed.datetime.second == 40
@@ -155,6 +167,7 @@ def test_date_time_that_is_not_a_point_in_time_has_no_datetime(
 def test_date_time_with_day_of_week_not_specified_has_datetime() -> None:
     parsed = cosem.DateTime.parse(frames.date_time(day_of_week=0xFF))
 
+    assert parsed.day_of_week is None
     assert parsed.datetime == datetime.datetime(2026, 11, 29, 18, 15, 30)
 
 
@@ -289,3 +302,14 @@ def test_field_reads_null_data_as_one_octet() -> None:
     two = construct.Struct("a" / cosem.Field, "b" / cosem.Field)
 
     assert two.parse(b"\x00\x00") == construct.Container(a=None, b=None)
+
+
+@pytest.mark.xfail(
+    reason="an octet-string with a year Python cannot hold is taken as a date-time",
+    strict=True,
+)
+def test_field_reads_octet_string_with_impossible_year_as_text() -> None:
+    # Twelve ASCII octets (with control characters) that are in range except the year.
+    encoded = bytes.fromhex("0c4142010206030405060000" + "00")[:13]
+
+    assert isinstance(cosem.Field.parse(b"\x09" + encoded), str)

@@ -1009,3 +1009,21 @@ def test_unknown_obis_code_is_keyed_by_cde_groups() -> None:
     )
 
     assert decoded["99.7.0"] == 42
+
+
+def test_kamstrup_null_value_followed_by_null_data_is_counted() -> None:
+    # IL2 with null-data as its value, then a missing object as null-data, then UL1:
+    # the length counts the list version 1, each OBIS code and value 2 and the extra
+    # null-data octet 1.
+    items = (
+        frames.visible_string("Kamstrup_V0001")
+        + frames.obis("1.1.51.7.0.255")
+        + b"\x00"
+        + b"\x00"
+        + frames.obis("1.1.32.7.0.255")
+        + frames.long_unsigned(230)
+    )
+    decoded = kamstrup.decode_frame_content(KAMSTRUP_HEADER + b"\x02\x06" + items)
+
+    assert "current_l2" not in decoded
+    assert decoded["voltage_l1"] == 230
