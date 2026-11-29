@@ -47,13 +47,15 @@ NotificationBody: construct.Struct = construct.Struct(
     "list_items" / construct.GreedyRange(Element),
     # A list of another meter can be read in full as Kamstrup elements (a Kaifa list
     # with OBIS codes, for example). In all data seen, every Kamstrup list starts
-    # with its list version without OBIS code, Kamstrup_V0001; the prefix lets a new
-    # list version through.
+    # with its list version without OBIS code, Kamstrup_V0001, and every other element
+    # has an OBIS code (null-data is read as part of the element before it); the
+    # prefix lets a new list version through.
     construct.Check(
         lambda ctx: (
             ctx.list_items
             and ctx.list_items[0].obis is None
             and str(ctx.list_items[0].value).startswith(_LIST_VERSION_PREFIX)
+            and all(item.obis is not None for item in ctx.list_items[1:])
         )
     ),
     # The elements are read until they end, so null-data or whole elements after the
