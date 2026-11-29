@@ -1,4 +1,12 @@
-"""Compute or check checksum using a 16-bit Fast Frame Check Sequence (FCS) derived from RFC1662."""
+"""
+Compute or check the 16 bit frame check sequence (FCS) of HDLC frames.
+
+The table driven implementation is derived from RFC 1662, as in Green Book Ed. 9,
+8.5.2. The same FCS is used for the header check sequence (HCS). In the CRC
+catalogue the algorithm is called CRC-16/IBM-SDLC (also CRC-16/X-25).
+
+See docs/references.md for the documents referred to.
+"""
 
 from __future__ import annotations
 
@@ -24,7 +32,9 @@ class FastFrameCheckSequence16:
     """16 bit Fast Frame Check Sequence (FCS)."""
 
     INIT_FCS_16 = 0xFFFF  # Initial FCS value
-    GOOD_FCS_16 = 0xF0B8  # Good final FCS value
+    # Value after running the FCS over data and its (complemented) FCS when the
+    # frame is good (the "residue" in the CRC catalogue).
+    GOOD_FCS_16 = 0xF0B8
 
     fast_frame_check_crc_table = _compute_fcs_16_crc_table()
 

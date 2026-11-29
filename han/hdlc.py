@@ -1,5 +1,22 @@
 """Use this module to read HDLC frames.
 
+Frame format
+------------
+Meters send DLMS/COSEM data in HDLC frame format type 3 (Green Book Ed. 9, 8.4.1)::
+
+    Flag | Format | Dest. addr. | Src. addr. | Control | HCS | Information | FCS | Flag
+
+- The frame format field is two octets: the format type (4 bits, 0b1010 for type
+  3), the segmentation bit and an 11 bit length, which counts the octets between
+  the flags (8.4.1.3). The reader does not join segmented frames.
+- When frames are sent back to back, one flag closes a frame and opens the next
+  (8.4.1.2).
+- The header check sequence (HCS) covers the header and the frame check sequence
+  (FCS) the whole frame between the flags (8.4.1.6, 8.4.1.8). Both are the 16 bit
+  FCS in ``han.fastframecheck`` (8.5).
+
+See docs/references.md for the documents referred to.
+
 Framing, octet stuffing and the abort sequence
 ----------------------------------------------
 HDLC frames start and end with the flag octet 0x7E. In HDLC with *octet stuffing*
@@ -12,11 +29,13 @@ receiver discards the frame.
 The meters this package has been tested with on the Norwegian and Swedish HAN
 port (Aidon, Kaifa and Kamstrup) send HDLC frames *without* octet stuffing: 0x7E
 and 0x7D occur as ordinary data octets, and the frame boundary is given by the
-length in the frame format field. No requirement has been found that rules out
-octet stuffing, and other meters or new firmware may behave differently, so this
-is configurable. ``use_octet_stuffing=False`` is the default because it matches
-the meters seen so far. Use ``use_octet_stuffing=True`` for a meter that escapes
-0x7E and 0x7D in the data.
+length in the frame format field. The Green Book selects "non-basic frame format
+transparency" from ISO/IEC 13239 (Green Book Ed. 9, 8.1.2), which we read as no
+octet stuffing (the term is defined in ISO/IEC 13239, which we have not read).
+Other meters or new firmware may still behave differently, so this is
+configurable. ``use_octet_stuffing=False`` is the default
+because it matches the meters seen so far. Use ``use_octet_stuffing=True`` for a
+meter that escapes 0x7E and 0x7D in the data.
 
 The abort sequence is part of octet stuffing. It is used when both
 ``use_octet_stuffing`` and ``use_abort_sequence`` are true: a frame aborted with
@@ -87,8 +106,8 @@ class HdlcFrameHeader:
     @property
     def frame_format(self) -> int | None:
         """Return the value of frame format if the value has been read."""
-        # The length of the frame format field is two bytes. It consists of three sub-fields referred to as the Format
-        # type sub-field (4 bit), the Segmentation bit (S, 1 bit) and the frame length sub-field (11 bit).
+        # Two octets: format type (4 bits), segmentation bit (1 bit) and frame length
+        # (11 bits) (Green Book Ed. 9, 8.4.1.3).
         if len(self._frame) >= FRAME_FORMAT_LENGTH:
             return self._frame.as_bytes[0] << 8 | self._frame.as_bytes[1]
         return None
@@ -113,7 +132,8 @@ class HdlcFrameHeader:
         Return the value of frame format length sub-field when frame format has been read.
 
         The value of the frame length subfield is the count of octets in the frame
-        excluding the opening and closing frame flag sequences.
+        excluding the opening and closing frame flag sequences (Green Book Ed. 9,
+        8.4.1.3).
         """
         if self.frame_format is not None:
             return self.frame_format & 0b11111111111
@@ -170,7 +190,8 @@ class HdlcFrameHeader:
         Header check sequence (HCS) field when the field has been read.
 
         This check sequence is applied to only the header,
-        i.e., the bits between the opening flag sequence and the header check sequence.
+        i.e., the bits between the opening flag sequence and the header check sequence
+        (Green Book Ed. 9, 8.4.1.6).
         """
         is_available = (
             self._control_position is not None
@@ -189,7 +210,8 @@ class HdlcFrameHeader:
         Information field position when the field position is known and is available.
 
         Frames that do not have an information field or have an empty information field,
-        e.g., as with some supervisory frames, do not contain an HCS and FCS, only an FCS.
+        e.g., as with some supervisory frames, do not contain an HCS and FCS, only an FCS
+        (Green Book Ed. 9, 8.4.1.6).
         """
         if self._control_position is not None:
             return self._control_position + 3
