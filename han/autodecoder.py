@@ -105,7 +105,7 @@ class AutoDecoder:
             return None
         except Exception:  # noqa: BLE001 - an error in a message class must not stop the caller
             self._warn_first_time(
-                ("payload", type(message).__name__),
+                ("payload", type(message)),
                 "Unexpected error reading the payload of %s",
                 type(message).__name__,
                 exc_info=True,
