@@ -950,10 +950,8 @@ def test_kamstrup_unknown_obis_codes_with_the_same_groups_share_a_key() -> None:
 
 
 def test_kamstrup_unknown_obis_code_with_date_time_gives_datetime() -> None:
-    from tests.test_autodecoder import cosem_date_time  # noqa: PLC0415
-
     decoded = kamstrup.decode_frame_content(
-        kamstrup_list(frames.obis("1.1.99.1.0.255") + cosem_date_time())
+        kamstrup_list(frames.obis("1.1.99.1.0.255") + b"\x09" + frames.date_time())
     )
 
     assert isinstance(decoded["99.1.0"], datetime)

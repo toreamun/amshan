@@ -13,7 +13,6 @@ import construct
 import pytest
 
 import tests.test_aidon
-import tests.test_cosem
 import tests.test_dlde
 import tests.test_kaifa
 import tests.test_kamstrup
@@ -143,10 +142,8 @@ KAMSTRUP_HEADER = tests.test_kamstrup.KAMSTRUP_HEADER
 
 def cosem_date_time(second: int = 30, clock_status: int = 0) -> bytes:
     """Encode a COSEM date-time as octet-string (2026-11-28 18:15, no deviation)."""
-    return (
-        b"\x09\x0c"
-        + bytes.fromhex("07ea0b1c06120f")
-        + bytes([second, 0xFF, 0x80, 0x00, clock_status])
+    return b"\x09" + frames.date_time(
+        day=28, day_of_week=6, second=second, clock_status=clock_status
     )
 
 
@@ -262,29 +259,7 @@ def test_malformed_payload_does_not_raise(payload: bytes) -> None:
     assert AutoDecoder().decode_message_payload(payload) is None
 
 
-# Errors in the decoders that AutoDecoder catches as unexpected.
-DECODER_ERRORS: dict[str, type[Exception]] = {}
-
-
-@pytest.mark.parametrize(
-    "payload",
-    [
-        pytest.param(
-            *case.values,
-            id=case.id,
-            marks=[
-                pytest.mark.xfail(
-                    raises=DECODER_ERRORS[case.id],
-                    strict=True,
-                    reason="a decoder fails on this data with an unexpected error",
-                )
-            ]
-            if case.id in DECODER_ERRORS
-            else [],
-        )
-        for case in MALFORMED_PAYLOADS
-    ],
-)
+@pytest.mark.parametrize("payload", MALFORMED_PAYLOADS)
 def test_decoders_reject_malformed_payload_with_expected_errors(payload: bytes) -> None:
     # A fix that makes a decoder accept one of these must move it out of this list.
     assert _accepting_decoders(payload) == []
@@ -481,27 +456,26 @@ def test_kaifa_list_3_with_64_bit_energy_is_decoded() -> None:
     assert decoded["reactive_power_export_total"] == 2**40 + 3
 
 
-def _header_with_time(date_time: bytes) -> bytes:
-    """LLC and data-notification APDU header with the given COSEM date-time."""
-    return frames.LLC + b"\x0f\x00\x00\x00\x00" + date_time
-
-
 @pytest.mark.parametrize(
     ("decoder", "message", "field"),
     [
         pytest.param(
             kaifa.decode_frame_content,
-            _header_with_time(tests.test_cosem.date_time(second=0xFF))
-            + frames.structure(frames.double_long_unsigned(1234)),
+            frames.data_notification(
+                frames.structure(frames.double_long_unsigned(1234)),
+                frames.date_time(second=0xFF),
+            ),
             "active_power_import",
             id="kaifa-header",
         ),
         pytest.param(
             kamstrup.decode_frame_content,
-            _header_with_time(tests.test_cosem.date_time(hour=0xFF))
-            + tests.test_kamstrup.kamstrup_body(
-                "6841131BN243101040",
-                frames.obis("1.1.1.7.0.255") + frames.double_long_unsigned(1234),
+            frames.data_notification(
+                tests.test_kamstrup.kamstrup_body(
+                    "6841131BN243101040",
+                    frames.obis("1.1.1.7.0.255") + frames.double_long_unsigned(1234),
+                ),
+                frames.date_time(hour=0xFF),
             ),
             "active_power_import",
             id="kamstrup-header",
@@ -516,7 +490,7 @@ def _header_with_time(date_time: bytes) -> bytes:
                     b"\x02\x02"
                     + frames.obis("0.0.1.0.0.255")
                     + b"\x09"
-                    + tests.test_cosem.date_time(minute=0xFF),
+                    + frames.date_time(minute=0xFF),
                 )
             ),
             "active_power_import",
@@ -546,10 +520,12 @@ def test_message_with_time_that_is_not_a_point_in_time_is_decoded_without_it(
         ),
         pytest.param(
             kamstrup.decode_frame_content,
-            _header_with_time(b"\x00")
-            + tests.test_kamstrup.kamstrup_body(
-                "6841131BN243101040",
-                frames.obis("1.1.1.7.0.255") + frames.double_long_unsigned(1234),
+            frames.data_notification(
+                tests.test_kamstrup.kamstrup_body(
+                    "6841131BN243101040",
+                    frames.obis("1.1.1.7.0.255") + frames.double_long_unsigned(1234),
+                ),
+                b"\x00",
             ),
             id="kamstrup",
         ),
