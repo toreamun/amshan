@@ -879,13 +879,7 @@ def kamstrup_current(code: str, value: int) -> bytes:
     ("meter_type", "expected_current"),
     [
         ("6841131BN243101040", 12.34),
-        pytest.param(
-            "6851131BN243101040",
-            1.234,
-            marks=pytest.mark.xfail(
-                reason="Kamstrup CT meters (685) are not detected", strict=True
-            ),
-        ),
+        ("6851131BN243101040", 1.234),
     ],
     ids=["direct-684", "ct-685"],
 )
