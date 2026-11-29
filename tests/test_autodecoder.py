@@ -14,7 +14,7 @@ import tests.test_aidon
 import tests.test_dlde
 import tests.test_kaifa
 import tests.test_kamstrup
-from han import autodecoder
+from han import aidon, autodecoder, kaifa, kamstrup
 from han.autodecoder import AutoDecoder
 from han.dlde import DataReadout
 from tests import frames
@@ -264,9 +264,41 @@ MALFORMED_PAYLOADS = [
 
 @pytest.mark.parametrize("payload", MALFORMED_PAYLOADS)
 def test_malformed_payload_does_not_raise(payload: bytes) -> None:
-    decoded = AutoDecoder().decode_message_payload(payload)
+    assert AutoDecoder().decode_message_payload(payload) is None
 
-    assert decoded is None or isinstance(decoded, dict)
+
+# Errors in the decoders that AutoDecoder catches as unexpected.
+DECODER_ERRORS: dict[str, type[Exception]] = {
+    "kamstrup-unknown-obis": KeyError,
+    "second-not-specified": TypeError,
+    "kaifa-no-time-in-apdu": AttributeError,
+    "kaifa-null-data-value": TypeError,
+    "kaifa-number-as-time": AttributeError,
+}
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        pytest.param(
+            *case.values,
+            id=case.id,
+            marks=[
+                pytest.mark.xfail(
+                    raises=DECODER_ERRORS[case.id],
+                    strict=True,
+                    reason="a decoder fails on this data with an unexpected error",
+                )
+            ]
+            if case.id in DECODER_ERRORS
+            else [],
+        )
+        for case in MALFORMED_PAYLOADS
+    ],
+)
+def test_decoders_reject_malformed_payload_with_expected_errors(payload: bytes) -> None:
+    # A fix that makes a decoder accept one of these must move it out of this list.
+    assert _accepting_decoders(payload) == []
 
 
 def test_p1_value_out_of_float_range_does_not_raise() -> None:
@@ -371,3 +403,204 @@ def test_ambiguous_payload_is_decoded_by_the_family_last_known(
 
     ambiguous = [r.levelno for r in caplog.records if "A_frame" in r.getMessage()]
     assert ambiguous == [logging.WARNING, logging.DEBUG]
+
+
+# What each decoder accepts and rejects, called directly.
+
+AIDON_LIST = tests.test_aidon.no_list_1
+KAMSTRUP_BODY = bytes.fromhex(
+    tests.test_kamstrup.NOTIFICATION_BODY_NO_LIST_1_THREE_PHASE
+)
+EXTRA_ELEMENT = frames.obis("1.1.1.7.0.255") + frames.double_long_unsigned(5)
+KAMSTRUP_TAKES_TRAILING = pytest.mark.xfail(
+    raises=pytest.fail.Exception,
+    strict=True,
+    reason="the Kamstrup list length is not checked against its elements",
+)
+
+TRAILING_CASES = [
+    pytest.param(decoder, message, extra, id=f"{name}-{extra_id}", marks=marks)
+    for name, decoder, message, takes_trailing in [
+        ("aidon", aidon.decode_frame_content, AIDON_LIST, False),
+        ("kaifa-values", kaifa.decode_frame_content, KAIFA_LIST_2, False),
+        ("kaifa-obis", kaifa.decode_frame_content, KAIFA_OBIS_LIST, False),
+        ("kamstrup", kamstrup.decode_frame_content, KAMSTRUP_LIST, True),
+        ("kamstrup-body", kamstrup.decode_notification_body, KAMSTRUP_BODY, True),
+    ]
+    for extra_id, extra in [
+        ("null", b"\x00"),
+        ("one", b"\x01"),
+        ("element", EXTRA_ELEMENT),
+    ]
+    for marks in [
+        [KAMSTRUP_TAKES_TRAILING] if takes_trailing and extra_id != "one" else []
+    ]
+]
+
+
+@pytest.mark.parametrize("decoder,message,extra", TRAILING_CASES)
+def test_decoder_rejects_bytes_after_the_list(
+    decoder: Callable[[bytes], Any], message: bytes, extra: bytes
+) -> None:
+    assert decoder(message)
+
+    with pytest.raises((construct.ConstructError, ValueError)):
+        decoder(message + extra)
+
+
+def kaifa_values(count: int) -> list[bytes]:
+    return [frames.double_long_unsigned(i) for i in range(count)]
+
+
+def test_kaifa_list_3_single_phase_is_decoded() -> None:
+    decoded = kaifa.decode_frame_content(
+        kaifa_message(
+            *KAIFA_LIST_START,
+            *kaifa_values(4),
+            frames.double_long_unsigned(5432),  # current L1
+            frames.double_long_unsigned(2301),  # voltage L1
+            cosem_date_time(),
+            *kaifa_values(4),
+        )
+    )
+
+    assert decoded["list_ver_id"] == "KFM_001"
+    assert decoded["current_l1"] == 5.432
+    assert decoded["voltage_l1"] == 230.1
+    assert decoded["meter_datetime"] == datetime(2026, 11, 28, 18, 15, 30)
+    assert decoded["reactive_power_export_total"] == 3
+
+
+@pytest.mark.parametrize("length", [2, 8, 10, 12, 15, 17, 19])
+def test_kaifa_list_of_unknown_length_is_rejected(length: int) -> None:
+    message = kaifa_message(frames.octet_string("KFM_001"), *kaifa_values(length - 1))
+
+    with pytest.raises(ValueError, match=f"Not a known Kaifa list of {length} "):
+        kaifa.decode_frame_content(message)
+
+
+def kamstrup_with_list_version(version: bytes) -> bytes:
+    return KAMSTRUP_LIST.replace(b"Kamstrup_V0001", version)
+
+
+def kaifa_list_2_with_list_version(version: str) -> bytes:
+    return kaifa_message(
+        frames.octet_string(version), *KAIFA_LIST_START[1:], *kaifa_values(6)
+    )
+
+
+def kaifa_obis_list_with_list_version(version: bytes) -> bytes:
+    return frames.data_notification(
+        b"\x02\x04"
+        + frames.obis("1.1.0.2.129.255")
+        + version
+        + frames.obis("1.0.1.7.0.255")
+        + frames.double_long_unsigned(1234)
+    )
+
+
+@pytest.mark.parametrize(
+    "decoder,message,version",
+    [
+        (
+            kamstrup.decode_frame_content,
+            kamstrup_with_list_version(b"Kamstrup_V0002"),
+            "Kamstrup_V0002",
+        ),
+        (
+            kaifa.decode_frame_content,
+            kaifa_list_2_with_list_version("KFM_002"),
+            "KFM_002",
+        ),
+        (
+            kaifa.decode_frame_content,
+            kaifa_obis_list_with_list_version(frames.octet_string("KFM_002")),
+            "KFM_002",
+        ),
+    ],
+    ids=["kamstrup", "kaifa-values", "kaifa-obis"],
+)
+def test_new_list_version_of_the_manufacturer_is_accepted(
+    decoder: Callable[[bytes], Any], message: bytes, version: str
+) -> None:
+    assert decoder(message)["list_ver_id"] == version
+
+
+@pytest.mark.parametrize(
+    "decoder,message",
+    [
+        (kamstrup.decode_frame_content, kamstrup_with_list_version(b"Kamstrup_X0001")),
+        (kamstrup.decode_frame_content, kamstrup_with_list_version(b"kamstrup_V0001")),
+        (kaifa.decode_frame_content, kaifa_list_2_with_list_version("KFX_001")),
+        (kaifa.decode_frame_content, kaifa_list_2_with_list_version("kfm_001")),
+        (
+            kaifa.decode_frame_content,
+            kaifa_obis_list_with_list_version(frames.octet_string("AIDON_V0001")),
+        ),
+        (
+            kaifa.decode_frame_content,
+            kaifa_obis_list_with_list_version(frames.double_long_unsigned(1)),
+        ),
+    ],
+    ids=[
+        "kamstrup-other-letter",
+        "kamstrup-lower-case",
+        "kaifa-values-other-letter",
+        "kaifa-values-lower-case",
+        "kaifa-obis-aidon",
+        "kaifa-obis-number",
+    ],
+)
+def test_other_list_version_is_rejected(
+    decoder: Callable[[bytes], Any], message: bytes
+) -> None:
+    with pytest.raises((construct.ConstructError, ValueError)):
+        decoder(message)
+
+
+def test_kaifa_list_1_must_be_a_number() -> None:
+    assert kaifa.decode_frame_content(kaifa_message(frames.long_unsigned(5)))
+
+    with pytest.raises(ValueError, match="must be a number"):
+        kaifa.decode_frame_content(kaifa_message(frames.octet_string("KFM_001")))
+
+
+def test_kamstrup_list_version_with_obis_code_is_rejected() -> None:
+    message = KAMSTRUP_HEADER + (
+        b"\x02\x04"
+        + frames.obis("1.1.0.2.129.255")
+        + frames.visible_string("Kamstrup_V0001")
+        + EXTRA_ELEMENT
+    )
+
+    with pytest.raises(construct.ConstructError):
+        kamstrup.decode_frame_content(message)
+
+
+@pytest.mark.parametrize(
+    "decoder,body,error",
+    [
+        (aidon.decode_frame_content, b"\x01\x00", construct.ConstructError),
+        (kaifa.decode_frame_content, b"\x02\x00", ValueError),
+        (kamstrup.decode_frame_content, b"\x02\x00", construct.ConstructError),
+    ],
+    ids=["aidon", "kaifa", "kamstrup"],
+)
+def test_empty_list_is_rejected(
+    decoder: Callable[[bytes], Any], body: bytes, error: type[Exception]
+) -> None:
+    with pytest.raises(error):
+        decoder(frames.data_notification(body, cosem_date_time()))
+
+
+def test_p1_readout_message_is_decoded_with_its_identification() -> None:
+    decoder = AutoDecoder()
+
+    decoded = decoder.decode_message(
+        DataReadout(tests.test_dlde.EXAMPLE_DATA_A_LANDISGYR_360)
+    )
+
+    assert decoded is not None
+    assert decoder.previous_success_decoder == "P1"
+    assert decoded["meter_manufacturer_id"] == "LGF"
+    assert decoded["meter_type_id"] == "E360"  # after the baud rate character
