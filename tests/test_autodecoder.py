@@ -13,6 +13,7 @@ import construct
 import pytest
 
 import tests.test_aidon
+import tests.test_cosem
 import tests.test_dlde
 import tests.test_kaifa
 import tests.test_kamstrup
@@ -500,6 +501,61 @@ def test_kaifa_list_3_with_64_bit_energy_is_decoded() -> None:
 
     assert decoded["active_power_import_total"] == 2**40
     assert decoded["reactive_power_export_total"] == 2**40 + 3
+
+
+def _header_with_time(date_time: bytes) -> bytes:
+    """LLC and data-notification APDU header with the given COSEM date-time."""
+    return frames.LLC + b"\x0f\x00\x00\x00\x00" + date_time
+
+
+@pytest.mark.xfail(
+    reason="a date-time that is not a point in time makes the message fail", strict=True
+)
+@pytest.mark.parametrize(
+    ("decoder", "message", "field"),
+    [
+        pytest.param(
+            kaifa.decode_frame_content,
+            _header_with_time(tests.test_cosem.date_time(second=0xFF))
+            + frames.structure(frames.double_long_unsigned(1234)),
+            "active_power_import",
+            id="kaifa-header",
+        ),
+        pytest.param(
+            kamstrup.decode_frame_content,
+            _header_with_time(tests.test_cosem.date_time(hour=0xFF))
+            + tests.test_kamstrup.kamstrup_body(
+                "6841131BN243101040",
+                frames.obis("1.1.1.7.0.255") + frames.double_long_unsigned(1234),
+            ),
+            "active_power_import",
+            id="kamstrup-header",
+        ),
+        pytest.param(
+            aidon.decode_frame_content,
+            frames.data_notification(
+                frames.aidon_list(
+                    frames.aidon_register(
+                        "1.0.1.7.0.255", frames.double_long_unsigned(1234), 0, 27
+                    ),
+                    b"\x02\x02"
+                    + frames.obis("0.0.1.0.0.255")
+                    + b"\x09"
+                    + tests.test_cosem.date_time(minute=0xFF),
+                )
+            ),
+            "active_power_import",
+            id="aidon-clock",
+        ),
+    ],
+)
+def test_message_with_time_that_is_not_a_point_in_time_is_decoded_without_it(
+    decoder: Callable[[bytes], Any], message: bytes, field: str
+) -> None:
+    decoded = decoder(message)
+
+    assert decoded[field] == 1234
+    assert "meter_datetime" not in decoded
 
 
 @pytest.mark.parametrize("length", [2, 8, 10, 12, 15, 17, 19])
