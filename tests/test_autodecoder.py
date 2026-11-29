@@ -364,7 +364,7 @@ def test_unexpected_error_is_logged_as_warning_once_then_debug(
         assert decoder.decode_message_payload(b"x") is None
         assert decoder.decode_message_payload(b"x") is None
 
-    levels = [r.levelno for r in caplog.records if "Broken_frame" in r.getMessage()]
+    levels = [r.levelno for r in caplog.records if "Unexpected" in r.getMessage()]
     assert levels == [logging.WARNING, logging.DEBUG]
 
 
@@ -402,9 +402,10 @@ def test_ambiguous_payload_is_decoded_by_the_family_last_known(
             "decoder": "B_notification_body"
         }
         assert decoder.decode_message_payload(b"both") == {"decoder": "B_frame"}
+        assert decoder.decode_message_payload(b"both") == {"decoder": "B_frame"}
 
     ambiguous = [r.levelno for r in caplog.records if "A_frame" in r.getMessage()]
-    assert ambiguous == [logging.WARNING, logging.DEBUG]
+    assert ambiguous == [logging.WARNING, logging.WARNING, logging.DEBUG]
 
 
 # What each decoder accepts and rejects, called directly.
@@ -711,9 +712,6 @@ def test_ambiguity_warning_names_the_decoder_used(
     assert warnings[0].endswith("using A_frame")
 
 
-@pytest.mark.xfail(
-    strict=True, reason="a change of the decoder used is logged at debug level"
-)
 def test_ambiguous_message_warns_when_the_decoder_used_changes(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -731,7 +729,6 @@ def test_ambiguous_message_warns_when_the_decoder_used_changes(
     assert [w.split()[-1] for w in _warnings(caplog)] == ["A_frame", "B_frame"]
 
 
-@pytest.mark.xfail(strict=True, reason="a message no decoder accepts is not logged")
 def test_message_no_decoder_accepts_is_logged_at_debug_level(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
