@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import Enum
+from typing import Any
 
 import construct
 
@@ -158,6 +159,22 @@ def _add_meter_time(
         dictionary[obis_map.FIELD_METER_DATETIME] = time
 
 
+def _value_of(element_name: str, value: Any) -> str | int | float:
+    """Return a value of a Kaifa list without OBIS codes, scaled when it is a number.
+
+    Only the clock may hold a date-time; one in another place means the list is not
+    the one its length says.
+    """
+    if hasattr(value, "datetime"):
+        msg = f"Kaifa list has a date-time as {element_name}"
+        raise ValueError(msg)
+    scale = _FIELD_SCALING.get(element_name)
+    result: str | int | float = (
+        round(value * (10**scale), abs(scale)) if scale else value
+    )
+    return result
+
+
 def _normalize_parsed_value_elements(
     parsed: construct.Struct,
 ) -> dict[str, str | int | float | datetime]:
@@ -199,12 +216,7 @@ def _normalize_parsed_value_elements(
         if element_name == obis_map.FIELD_METER_DATETIME:
             _add_meter_time(dictionary, cosem.date_time_value(measure.value))
         else:
-            scale = _FIELD_SCALING.get(element_name)
-            if scale:
-                scaled_value = round(measure.value * (10**scale), abs(scale))
-                dictionary[element_name] = scaled_value
-            else:
-                dictionary[element_name] = measure.value
+            dictionary[element_name] = _value_of(element_name, measure.value)
 
     return dictionary
 

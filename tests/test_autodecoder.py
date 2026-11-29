@@ -1165,11 +1165,6 @@ def test_kaifa_adjacent_null_data_values_are_left_out(
     assert decoded["active_power_import"] == 1234
 
 
-@pytest.mark.xfail(
-    raises=(pytest.fail.Exception, TypeError),
-    reason="a date-time in a Kaifa place that is not the clock is not rejected",
-    strict=True,
-)
 @pytest.mark.parametrize("place", [1, 7], ids=["meter-id", "current-l1"])
 def test_kaifa_date_time_in_a_place_that_is_not_the_clock_is_rejected(
     place: int,
@@ -1195,9 +1190,6 @@ class _MessageWithInvalidPayload(DlmsMessage):
         raise ValueError("broken frame")
 
 
-@pytest.mark.xfail(
-    reason="invalid data in the payload is logged as a warning", strict=True
-)
 def test_invalid_payload_is_logged_at_debug_level(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

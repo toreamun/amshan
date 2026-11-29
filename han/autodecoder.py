@@ -92,6 +92,11 @@ class AutoDecoder:
             payload = message.payload
         except (MemoryError, RecursionError):
             raise
+        except (construct.ConstructError, ValueError) as ex:
+            _LOGGER.debug(
+                "Payload of %s cannot be read: %s", type(message).__name__, ex
+            )
+            return None
         except Exception:  # noqa: BLE001 - an error in a message class must not stop the caller
             self._warn_first_time(
                 ("payload", type(message).__name__),
