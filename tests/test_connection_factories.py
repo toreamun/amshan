@@ -207,3 +207,31 @@ async def test_factory_keeps_valid_frame_ending_with_control_escape(
         assert first.as_bytes == FRAME_FCS_7D[1:-1]
     finally:
         transport.close()
+
+
+@pytest.mark.parametrize(
+    "factory",
+    [
+        tcp_connection_factory.create_tcp_message_connection,
+        tcp_connection_factory.create_tcp_message_payload_connection,
+        serial_connection_factory.create_serial_message_connection,
+        serial_connection_factory.create_serial_message_payload_connection,
+    ],
+)
+async def test_factory_default_readers_give_no_warning(
+    monkeypatch: pytest.MonkeyPatch, recwarn: pytest.WarningsRecorder, factory: Any
+) -> None:
+    """The default HDLC reader is made without settings that only warn."""
+
+    class FakeLoop:
+        async def create_connection(self, protocol_factory: Any, *_: Any) -> Any:
+            return "transport", protocol_factory()
+
+    async def fake_create(_loop: Any, protocol_factory: Any, *_: Any) -> Any:
+        return "transport", protocol_factory()
+
+    monkeypatch.setattr("serial_asyncio.create_serial_connection", fake_create)
+
+    await factory(asyncio.Queue(), FakeLoop(), None, "host")
+
+    assert [str(w.message) for w in recwarn] == []

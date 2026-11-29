@@ -905,6 +905,17 @@ def _aidon_frame_with_value(value: int) -> bytes:
     )
 
 
+def test_valid_frame_with_flag_octet_in_data_is_not_read_again() -> None:
+    """A valid frame is never read again, even when its data holds a flag octet."""
+    frame = _aidon_frame_with_value(0x7E65B1F5)
+    other = _aidon_frame_with_value(0x414C343C)
+
+    read = hdlc.HdlcFrameReader(use_octet_stuffing=False).read(frame + other + other)
+
+    assert len(read) == 3
+    assert _valid(read) == [frame[1:-1], other[1:-1], other[1:-1]]
+
+
 def test_frame_missing_only_its_closing_flag_shares_the_next_opening_flag() -> None:
     frame = _aidon_frame()
 
