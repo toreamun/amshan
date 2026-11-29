@@ -720,6 +720,14 @@ def test_p1_readout_with_checksum_longer_than_four_digits_is_invalid() -> None:
     assert not dlde.DataReadout(readout[:end] + b"0" + readout[end:]).is_valid
 
 
+def test_p1_readout_data_lines_raise_value_error_for_non_ascii() -> None:
+    readout = dlde.DataReadout(p1_power(1).replace(b"01.000", b"01.\xff00"))
+
+    assert not readout.is_valid
+    with pytest.raises(ValueError, match="ascii"):
+        _ = readout.data_lines
+
+
 def test_decode_ignores_lines_with_multiple_values() -> None:
     """Multi value lines (like DSMR gas readings with timestamp) are not decoded."""
     decoded = dlde.decode_p1_readout_content(
