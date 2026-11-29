@@ -499,7 +499,9 @@ class TestParseKamstrup:
         """Parse three phase NO list number 1."""
         if llc_pdu is not None:
             parsed = kamstrup.LlcPdu.parse(llc_pdu)
-            assert_apdu(parsed, 0, datetime(2000, 1, 1, 22, 33, 0))
+            # Kamstrup's example has a clock that is not set: 2000-01-01 with the
+            # clock status invalid value, so the time has no datetime.
+            assert_apdu(parsed, 0, None)
             parsed_notification_body = parsed.information.notification_body
 
         if notification_body is not None:
@@ -767,11 +769,9 @@ class TestDecodeKamstrup:
 
         assert isinstance(decoded, dict)
 
-        if llc_pdu is not None:
-            assert len(decoded) == 15
-            assert decoded["meter_datetime"] == datetime(2000, 1, 1, 22, 33)
-        if notification_body is not None:
-            assert len(decoded) == 14
+        # The clock in the header is not set (2000-01-01, invalid value): no meter time.
+        assert len(decoded) == 14
+        assert "meter_datetime" not in decoded
 
         assert decoded["active_power_export"] == 0
         assert decoded["active_power_import"] == 0

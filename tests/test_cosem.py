@@ -316,7 +316,6 @@ def test_field_reads_octet_string_with_impossible_year_as_text() -> None:
     [0x01, 0x03],
     ids=["invalid", "invalid-and-doubtful"],
 )
-@pytest.mark.xfail(reason="a time the clock status calls invalid is used", strict=True)
 def test_date_time_with_invalid_clock_has_no_datetime(status: int) -> None:
     # As sent by a meter whose clock is not set: 2000-01-01 with "invalid value".
     parsed = cosem.DateTime.parse(

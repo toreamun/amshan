@@ -1221,7 +1221,6 @@ def test_memory_error_reading_the_payload_is_raised() -> None:
         AutoDecoder().decode_message(_MessageWithoutMemory(b"x"))
 
 
-@pytest.mark.xfail(reason="a time the clock status calls invalid is used", strict=True)
 def test_kaifa_header_with_invalid_clock_gives_no_meter_time() -> None:
     decoded = kaifa.decode_frame_content(
         frames.data_notification(
