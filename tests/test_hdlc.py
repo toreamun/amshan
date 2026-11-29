@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import random
 from typing import Any
 
@@ -1172,3 +1173,17 @@ def test_fcs_matches_the_crc_catalogue() -> None:
 
     assert fcs == 0x906E
     assert check.is_good
+
+
+@pytest.mark.xfail(reason="is_valid logs a warning", strict=True)
+def test_is_valid_of_invalid_frame_does_not_log(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    broken = bytearray(_aidon_frame())
+    broken[-3] ^= 0xFF
+    frame = hdlc.HdlcFrameReader(use_octet_stuffing=False).read(bytes(broken))[0]
+
+    with caplog.at_level(logging.DEBUG):
+        assert not frame.is_valid
+
+    assert caplog.records == []

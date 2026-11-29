@@ -1,5 +1,6 @@
 """Test dllde."""
 
+import logging
 import subprocess
 import sys
 from datetime import datetime
@@ -726,6 +727,25 @@ def test_p1_readout_data_lines_raise_value_error_for_non_ascii() -> None:
     assert not readout.is_valid
     with pytest.raises(ValueError, match="ascii"):
         _ = readout.data_lines
+
+
+@pytest.mark.xfail(reason="is_valid logs why a readout is invalid", strict=True)
+@pytest.mark.parametrize(
+    "readout",
+    [
+        p1_power(1).replace(b"01.000", b"01.\xff00"),
+        p1_with_end_line(b"!xyz"),
+        p1_with_end_line(b"!0000"),
+    ],
+    ids=["non-ascii", "bad end line", "wrong crc"],
+)
+def test_is_valid_of_invalid_p1_readout_does_not_log(
+    caplog: pytest.LogCaptureFixture, readout: bytes
+) -> None:
+    with caplog.at_level(logging.DEBUG):
+        assert not dlde.DataReadout(readout).is_valid
+
+    assert caplog.records == []
 
 
 def test_decode_ignores_lines_with_multiple_values() -> None:
