@@ -196,7 +196,7 @@ def _normalize_parsed_value_elements(
         element_name = current_list_names[measure.index]
 
         if element_name == obis_map.FIELD_METER_DATETIME:
-            _add_meter_time(dictionary, measure.value.datetime)
+            _add_meter_time(dictionary, cosem.date_time_value(measure.value))
         else:
             scale = _FIELD_SCALING.get(element_name)
             if scale:
@@ -230,9 +230,11 @@ def _normalize_parsed_obis_elements(
         else:
             element_name = obis_group_cdr
 
-        if hasattr(measure.value, "datetime"):
-            if measure.value.datetime is not None:
-                dictionary[element_name] = measure.value.datetime
+        if element_name == obis_map.FIELD_METER_DATETIME or hasattr(
+            measure.value, "datetime"
+        ):
+            if (time := cosem.date_time_value(measure.value)) is not None:
+                dictionary[element_name] = time
         else:
             scale = _FIELD_SCALING.get(element_name)
             if scale:

@@ -75,12 +75,14 @@ def _normalize_parsed_items(
         else:
             element_name = obis_group_cdr
 
-        if isinstance(measure.content, str):
-            dictionary[element_name] = measure.content
-        elif hasattr(measure.content, "datetime"):
+        if element_name == obis_map.FIELD_METER_DATETIME or hasattr(
+            measure.content, "datetime"
+        ):
             # A date-time that is not a point in time (a part not specified) is left out.
-            if measure.content.datetime is not None:
-                dictionary[element_name] = measure.content.datetime
+            if (time := cosem.date_time_value(measure.content)) is not None:
+                dictionary[element_name] = time
+        elif isinstance(measure.content, str):
+            dictionary[element_name] = measure.content
         else:
             dictionary[element_name] = (
                 measure.content.unscaled_value

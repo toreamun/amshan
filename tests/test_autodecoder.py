@@ -269,8 +269,6 @@ def test_malformed_payload_does_not_raise(payload: bytes) -> None:
 # Errors in the decoders that AutoDecoder catches as unexpected.
 DECODER_ERRORS: dict[str, type[Exception]] = {
     "kaifa-null-data-value": TypeError,
-    "kaifa-number-as-time": AttributeError,
-    "kamstrup-number-as-time": AttributeError,
 }
 
 
@@ -702,9 +700,6 @@ def test_kaifa_negative_value_is_scaled(message: bytes) -> None:
     assert kaifa.decode_frame_content(message)["current_l1"] == -1.234
 
 
-@pytest.mark.xfail(
-    reason="a value that is not a date-time is kept as the meter time", strict=True
-)
 def test_kaifa_obis_list_rejects_meter_time_that_is_not_a_date_time() -> None:
     message = frames.data_notification(
         b"\x02\x02" + frames.obis("0.0.1.0.0.255") + frames.double_long_unsigned(5)
