@@ -241,6 +241,19 @@ NullData: construct.Struct = construct.Struct(
 )
 
 
+def date_time_value(value: Any) -> datetime.datetime | None:
+    """Return the time of a COSEM date-time value, or None when it is not a point in time.
+
+    Raise ValueError when the value is not a date-time at all, such as a number in the
+    place of the meter time.
+    """
+    if not isinstance(value, construct.Container) or "datetime" not in value:
+        msg = f"Not a COSEM date-time: {value!r}"
+        raise ValueError(msg)
+    time: datetime.datetime | None = value.datetime
+    return time
+
+
 # field types
 
 # The integer types by type code, read by Field and by integer_of_type. enum is not
