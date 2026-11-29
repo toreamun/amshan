@@ -44,6 +44,7 @@ NotificationBodyValueElements: construct.Struct = construct.Struct(
         construct.this.length == construct.len_(construct.this.list_items)
     ),
     "type" / construct.Computed(lambda _: KaifaBodyType.VALUE_ELEMENTS),
+    construct.Terminated,  # nothing may follow the list
 )
 
 NotificationBodyObisElements: construct.Struct = construct.Struct(
@@ -56,6 +57,7 @@ NotificationBodyObisElements: construct.Struct = construct.Struct(
     "_length_check"
     / construct.Check(lambda ctx: (ctx._fields / 2) == len(ctx.list_items)),
     "type" / construct.Computed(lambda _: KaifaBodyType.OBIS_ELEMENTS),
+    construct.Terminated,  # nothing may follow the list
 )
 
 LlcPduNotificationBodyObisElements = cosem.get_llc_pdu_struct(
@@ -73,6 +75,9 @@ LlcPdu: construct.Struct = construct.Select(
 NotificationBody: construct.Struct = construct.Select(
     NotificationBodyObisElements, NotificationBodyValueElements
 )
+
+
+_LIST_VERSION_PREFIX = "KFM_"
 
 
 def _get_field_lists() -> list[list[str]]:
@@ -143,9 +148,23 @@ def _normalize_parsed_value_elements(
 
     list_items = notification_body.list_items
 
-    current_list_names: list[str] = next(
-        (x for x in _field_order_lists if len(x) == len(list_items)), []
+    current_list_names = next(
+        (x for x in _field_order_lists if len(x) == len(list_items)), None
     )
+    # A Kaifa list is known by its number of elements. List 1 is a single number
+    # without identification; the others start with the list version, KFM_001 in all
+    # data seen (the prefix lets a new list version through).
+    if current_list_names is None:
+        msg = f"Not a known Kaifa list of {len(list_items)} elements"
+        raise ValueError(msg)
+    first = list_items[0].value
+    if len(current_list_names) == 1:
+        if not isinstance(first, int):
+            msg = f"Kaifa list 1 must be a number, not {first!r}"
+            raise ValueError(msg)
+    elif not str(first).startswith(_LIST_VERSION_PREFIX):
+        msg = f"Not a Kaifa list: {first}"
+        raise ValueError(msg)
 
     for measure in list_items:
         element_name = current_list_names[measure.index]
@@ -174,6 +193,9 @@ def _normalize_parsed_obis_elements(
         list_items = parsed.information.notification_body.list_items
     else:
         list_items = parsed.list_items
+    if not list_items:
+        msg = "Empty Kaifa list"
+        raise ValueError(msg)
 
     for measure in list_items:
         obis_group_cdr = Obis.from_string(measure.obis).to_group_cdr_str()
@@ -191,6 +213,13 @@ def _normalize_parsed_obis_elements(
                 dictionary[element_name] = scaled_value
             else:
                 dictionary[element_name] = measure.value
+
+    # A list version is not required in a list with OBIS codes; if there is one, it
+    # must start with KFM_.
+    list_id = dictionary.get(obis_map.FIELD_OBIS_LIST_VER_ID)
+    if list_id is not None and not str(list_id).startswith(_LIST_VERSION_PREFIX):
+        msg = f"Not a Kaifa list: {list_id}"
+        raise ValueError(msg)
 
     return dictionary
 

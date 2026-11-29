@@ -26,12 +26,26 @@ Element: construct.Struct = construct.Struct(
     "_NullData" / cosem.NullData,  # trim null-data between elements
 )
 
+_LIST_VERSION_PREFIX = "Kamstrup_V"
+
 NotificationBody: construct.Struct = construct.Struct(
     construct.Const(
         cosem.CommonDataTypes.structure, cosem.CommonDataTypes
     ),  # expect structure
     "length" / construct.Int8ub,
     "list_items" / construct.GreedyRange(Element),
+    # A list of another meter can be read in full as Kamstrup elements (a Kaifa list
+    # with OBIS codes, for example). In all data seen, every Kamstrup list starts
+    # with its list version without OBIS code, Kamstrup_V0001; the prefix lets a new
+    # list version through.
+    construct.Check(
+        lambda ctx: (
+            ctx.list_items
+            and ctx.list_items[0].obis is None
+            and str(ctx.list_items[0].value).startswith(_LIST_VERSION_PREFIX)
+        )
+    ),
+    construct.Terminated,  # nothing may follow the list
 )
 
 LlcPdu: construct.Struct = cosem.get_llc_pdu_struct(NotificationBody)

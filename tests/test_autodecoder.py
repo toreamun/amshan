@@ -117,7 +117,6 @@ def test_decode_message() -> None:
     assert decoded
 
 
-@pytest.mark.xfail(reason="trailing bytes after the message are ignored", strict=True)
 def test_payload_with_trailing_garbage_is_not_decoded() -> None:
     body = frames.aidon_list(
         frames.aidon_register("1.0.1.7.0.255", frames.double_long_unsigned(42), 0, 27)
@@ -126,7 +125,6 @@ def test_payload_with_trailing_garbage_is_not_decoded() -> None:
     assert AutoDecoder().decode_message_payload(body + b"\xde\xad\xbe\xef") is None
 
 
-@pytest.mark.xfail(reason="truncated Aidon message is decoded as Kaifa", strict=True)
 def test_truncated_aidon_message_is_not_decoded() -> None:
     # list version element only, from a public issue
     fragment = bytes.fromhex("020209060101000281ff0a0b4149444f4e5f5630303031")
@@ -212,11 +210,6 @@ def test_synthetic_kaifa_lists_are_decoded() -> None:
     }
 
 
-@pytest.mark.xfail(
-    reason="Kamstrup decoder accepts Kaifa lists, and the previous decoder is tried first",
-    strict=True,
-    raises=AssertionError,
-)
 @pytest.mark.parametrize(
     "payload", [KAIFA_LIST_1, KAIFA_LIST_2], ids=["list-1", "list-2"]
 )
@@ -316,10 +309,6 @@ def _accepting_decoders(payload: bytes) -> list[str]:
     return accepted
 
 
-@pytest.mark.xfail(
-    reason="decoders accept lists of other manufacturers or raise other errors",
-    strict=True,
-)
 def test_each_known_payload_is_accepted_by_exactly_one_decoder() -> None:
     payloads = [(str(name), bytes(payload)) for name, payload in KNOWN_PAYLOADS]  # type: ignore[call-overload]
     payloads += [

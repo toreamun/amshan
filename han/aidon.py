@@ -45,7 +45,10 @@ Element: construct.Struct = construct.Struct(
 NotificationBody: construct.Struct = construct.Struct(
     construct.Const(cosem.CommonDataTypes.array, cosem.CommonDataTypes),  # expect array
     "length" / construct.Int8ub,
+    # An empty list carries no data and identifies no meter.
+    construct.Check(construct.this.length > 0),
     "list_items" / construct.Array(construct.this.length, Element),
+    construct.Terminated,  # nothing may follow the list
 )
 
 LlcPdu: construct.Struct = cosem.get_llc_pdu_struct(NotificationBody)
