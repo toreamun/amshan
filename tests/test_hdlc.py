@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import random
+from typing import Any
 
 import pytest
 from hypothesis import given
@@ -562,18 +563,81 @@ def test_long_hdlc_frame_with_format_a1() -> None:
     assert read[0].payload == information
 
 
+def _frame_with_flag_octet_in_header(where: str) -> bytes:
+    """Build a valid frame with the flag octet 0x7E in the given header field."""
+    information = frames.data_notification(frames.aidon_list())
+    if where == "length":
+        # The frame length counts format (2), addresses and control (4), HCS (2),
+        # information and FCS (2).
+        information += b"\x00" * (0x7E - 10 - len(information))
+    frame = frames.hdlc_frame(information, **HEADER_FIELDS[where])
+    position = {"length": 2, "hcs first": 7, "hcs last": 8}.get(where)
+    assert position is None or frame[position] == 0x7E
+    return frame
+
+
+# Header fields with 0x7E. The HCS values were found by trying source addresses
+# and control octets.
+HEADER_FIELDS: dict[str, dict[str, Any]] = {
+    "length": {},
+    "destination": {"destination": b"\x7e\x41"},
+    "source": {"source": b"\x7e\x83"},
+    "control": {"control": 0x7E},
+    "hcs first": {"source": b"\x08\x03", "control": 16},
+    "hcs last": {"source": b"\x08\x01", "control": 140},
+}
+
+
 @pytest.mark.xfail(
     reason="flag octet in the HDLC header discards the frame", strict=True
 )
-def test_frame_with_flag_octet_as_length() -> None:
-    information = frames.data_notification(frames.aidon_list())
-    information += b"\x00" * (0x7E - 12 - len(information))
-    frame = frames.hdlc_frame(information)
-    assert frame[2] == 0x7E
+@pytest.mark.parametrize("where", list(HEADER_FIELDS))
+def test_frame_with_flag_octet_in_header(where: str) -> None:
+    frame = _frame_with_flag_octet_in_header(where)
 
     read = hdlc.HdlcFrameReader(use_octet_stuffing=False).read(frame)
 
-    assert [f.as_bytes for f in read] == [frame[1:-1]]
+    assert _valid(read) == [frame[1:-1]]
+
+
+@pytest.mark.xfail(
+    reason="flag octet in the HDLC header delays the following frames", strict=True
+)
+@pytest.mark.parametrize("where", list(HEADER_FIELDS))
+def test_frame_with_flag_octet_in_header_does_not_delay_next_frame(
+    where: str,
+) -> None:
+    frame = _frame_with_flag_octet_in_header(where)
+    other = _aidon_frame()
+
+    read = hdlc.HdlcFrameReader(use_octet_stuffing=False).read(frame + other)
+
+    assert _valid(read)[-1:] == [other[1:-1]]
+    assert _valid(read).count(other[1:-1]) == 1
+
+
+@pytest.mark.xfail(
+    reason="a header with an impossible length swallows the next opening flag",
+    strict=True,
+)
+def test_frame_after_a_header_with_impossible_length_is_kept() -> None:
+    """A header claiming fewer octets than the shortest frame must not swallow flags."""
+    frame = _frame_with_flag_octet_in_header("length")
+
+    read = hdlc.HdlcFrameReader(use_octet_stuffing=False).read(b"\x7e\xa0\x03" + frame)
+
+    assert _valid(read) == [frame[1:-1]]
+
+
+def test_flags_after_a_cut_header_do_not_cost_the_next_frame() -> None:
+    """0x7E as an address octet means "more address", so it cannot go on forever."""
+    frame = _aidon_frame()
+
+    read = hdlc.HdlcFrameReader(use_octet_stuffing=False).read(
+        b"\x7e\xa7\xff" + b"\x7e" * 50 + frame
+    )
+
+    assert _valid(read) == [frame[1:-1]]
 
 
 def test_frame_ending_with_control_escape_is_not_aborted_without_octet_stuffing() -> (
