@@ -70,6 +70,16 @@ _LOGGER = logging.getLogger(__name__)
 
 # The frame format field is the first two octets after the opening flag.
 FRAME_FORMAT_LENGTH = 2
+# Format type of HDLC frame format type 3, the first four bits of the frame format
+# field (Green Book Ed. 9, 8.4.1.3).
+FRAME_FORMAT_TYPE_3 = 0b1010
+# The control field follows the frame format field and the two addresses. One of them
+# is the client address, one octet, and the other the server address, one, two or
+# four octets (Green Book Ed. 9, 8.4.2.2), so a frame without a control field after
+# this many octets is broken.
+MAX_ADDRESSES_END = FRAME_FORMAT_LENGTH + 1 + 4
+# The shortest frame: frame format, two one-octet addresses, control and FCS.
+MIN_FRAME_LENGTH = FRAME_FORMAT_LENGTH + 1 + 1 + 1 + 2
 
 
 class HdlcFrameHeader:
@@ -102,6 +112,11 @@ class HdlcFrameHeader:
             and len(self._frame) == self._control_position + 3
         ):
             self._is_header_good = self._frame.is_good_ffc
+
+    @property
+    def is_header_good(self) -> bool | None:
+        """Return True when the HCS is correct, or None until the header has been read."""
+        return self._is_header_good
 
     @property
     def frame_format(self) -> int | None:
@@ -415,7 +430,7 @@ class HdlcFrameReader(MeterReaderBase[HdlcFrame]):
         self._buffer.extend(data_chunk)
 
         if self._frame is None:  # in hunt mode
-            self._buffer.trim_buffer_to_flag_or_end()
+            self._buffer.skip_to_flag_or_end()
 
         while self._buffer.is_available:
             frame_complete = self._read_next()
@@ -465,6 +480,9 @@ class HdlcFrameReader(MeterReaderBase[HdlcFrame]):
                 # Flags inside the frame (only without octet stuffing) may have opened
                 # frames that were swallowed, so read it again from the first of them.
                 self._rescan()
+
+        if not frame_complete and self._is_header_broken():
+            self._rescan()
 
         return frame_complete
 
@@ -526,6 +544,32 @@ class HdlcFrameReader(MeterReaderBase[HdlcFrame]):
 
         return frame_complete
 
+    def _is_header_broken(self) -> bool:
+        """Return True when the header read so far cannot be the start of a frame."""
+        # Without octet stuffing the length field is all that ends a frame. A header
+        # that cannot be right is given up at once, instead of trusting its length and
+        # swallowing the frames after it until the length has passed.
+        frame = self._frame
+        if self._use_octet_stuffing or frame is None:
+            return False
+        header = frame.header
+        if header.is_header_good is not None:
+            reason = None if header.is_header_good else "Wrong HCS"
+        elif len(frame) == 1:
+            is_type_3 = frame.as_bytes[0] >> 4 == FRAME_FORMAT_TYPE_3
+            reason = None if is_type_3 else "Not frame format type 3"
+        elif len(frame) == FRAME_FORMAT_LENGTH:
+            is_long_enough = cast(int, header.frame_length) >= MIN_FRAME_LENGTH
+            reason = None if is_long_enough else "Frame length too short"
+        elif header.information_position is None and len(frame) > MAX_ADDRESSES_END:
+            reason = "Address too long"
+        else:
+            reason = None
+        if reason is None:
+            return False
+        _LOGGER.debug("%s. Discard frame: %s", reason, self._raw_frame_data.hex())
+        return True
+
     def _append_to_frame(self, current: int) -> None:
         assert self._frame is not None  # noqa: S101 - narrows the type for mypy
         self._raw_frame_data.append(current)
@@ -549,7 +593,7 @@ class HdlcFrameReader(MeterReaderBase[HdlcFrame]):
     def _goto_hunt_mode(self) -> None:
         self._frame = None
         self._unescape_next = False
-        self._buffer.trim_buffer_to_flag_or_end()
+        self._buffer.skip_to_flag_or_end()
 
     def _rescan(self, *, closing_flag: bool = False) -> None:
         """Discard the current frame and read its octets again from the first flag inside it.
@@ -603,14 +647,10 @@ class _ReaderBuffer:
         self._buffer = self._buffer[self._buffer_pos :]
         self._buffer_pos = 0
 
-    def trim_buffer_to_flag_or_end(self) -> None:
-        """Trim buffer to flag sequence or end of buffer."""
-        self.trim_buffer_to_current_position()
-        flag_pos = self._buffer.find(HdlcFrameReader.FLAG_SEQUENCE)
-        if flag_pos == -1:
-            # flag sequence not found
-            self._buffer.clear()
-        if flag_pos > 0:
-            # trim data before flag sequence
-            self._buffer = self._buffer[flag_pos:]
-        self._buffer_pos = 0
+    def skip_to_flag_or_end(self) -> None:
+        """Skip to the next flag sequence, or to the end of the buffer."""
+        # Only the position moves. Copying the rest of the buffer here would make
+        # reading a large chunk of noise quadratic, as hunting starts once per
+        # rejected header. Read octets are trimmed when the chunk has been read.
+        flag_pos = self._buffer.find(HdlcFrameReader.FLAG_SEQUENCE, self._buffer_pos)
+        self._buffer_pos = flag_pos if flag_pos >= 0 else len(self._buffer)
