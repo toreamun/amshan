@@ -747,6 +747,21 @@ def test_is_valid_of_invalid_p1_readout_does_not_log(
     assert caplog.records == []
 
 
+@pytest.mark.xfail(
+    reason="the reason a readout is invalid is not logged",
+    strict=True,
+    raises=AssertionError,
+)
+def test_reason_for_invalid_readout_is_logged(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.DEBUG, logger="han.dlde"):
+        readouts = ModeDReader().read(p1_with_end_line(b"!0000"))
+
+    assert [r.is_valid for r in readouts] == [False]
+    assert "CRC" in caplog.text
+
+
 def test_decode_ignores_lines_with_multiple_values() -> None:
     """Multi value lines (like DSMR gas readings with timestamp) are not decoded."""
     decoded = dlde.decode_p1_readout_content(
