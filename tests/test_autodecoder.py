@@ -572,6 +572,20 @@ def test_kamstrup_list_version_with_obis_code_is_rejected() -> None:
         kamstrup.decode_frame_content(message)
 
 
+@pytest.mark.xfail(
+    raises=pytest.fail.Exception,
+    strict=True,
+    reason="only the first element of a Kamstrup list is checked for OBIS code",
+)
+def test_kamstrup_value_without_obis_code_after_the_list_version_is_rejected() -> None:
+    message = KAMSTRUP_HEADER + frames.structure(
+        frames.visible_string("Kamstrup_V0001"), frames.long_unsigned(5)
+    )
+
+    with pytest.raises(construct.ConstructError):
+        kamstrup.decode_frame_content(message)
+
+
 @pytest.mark.parametrize(
     "decoder,body,error",
     [
