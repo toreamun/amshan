@@ -134,19 +134,7 @@ def test_truncated_aidon_message_is_not_decoded() -> None:
 
 # Robustness of AutoDecoder and its choice of decoder.
 
-KAIFA_HEADER = (
-    frames.LLC
-    + bytes.fromhex("0f40000000")  # APDU: tag, LongInvokeIdAndPriority
-    + bytes.fromhex("090c07ea0b1c06120f1eff800000")  # APDU: DateTime
-)
-HEADER_WITHOUT_TIME = frames.LLC + bytes.fromhex("0f40000000") + b"\x00"
 KAMSTRUP_HEADER = tests.test_kamstrup.KAMSTRUP_HEADER
-
-
-def octet_string(text: str) -> bytes:
-    """Encode text as a COSEM octet-string, as Kaifa does."""
-    data = text.encode("ascii")
-    return b"\x09" + bytes([len(data)]) + data
 
 
 def cosem_date_time(second: int = 30, clock_status: int = 0) -> bytes:
@@ -158,16 +146,22 @@ def cosem_date_time(second: int = 30, clock_status: int = 0) -> bytes:
     )
 
 
-def kaifa_list(*elements: bytes) -> bytes:
-    """Encode a Kaifa list (structure of values without OBIS codes)."""
-    return b"\x02" + bytes([len(elements)]) + b"".join(elements)
+def kaifa_message(*elements: bytes) -> bytes:
+    """A Kaifa list (structure of values without OBIS codes) with a time stamp."""
+    return frames.data_notification(frames.structure(*elements), cosem_date_time())
+
+
+# List version, meter id and meter type, first in Kaifa lists 2 and 3.
+KAIFA_LIST_START = (
+    frames.octet_string("KFM_001"),
+    frames.octet_string("6970631400000001"),
+    frames.octet_string("MA304H3E"),
+)
 
 
 def kaifa_list_2_single_phase(current: bytes) -> bytes:
-    return kaifa_list(
-        octet_string("KFM_001"),
-        octet_string("6970631400000001"),
-        octet_string("MA304H3E"),
+    return kaifa_message(
+        *KAIFA_LIST_START,
         frames.double_long_unsigned(1234),
         frames.double_long_unsigned(0),
         frames.double_long_unsigned(0),
@@ -177,14 +171,11 @@ def kaifa_list_2_single_phase(current: bytes) -> bytes:
     )
 
 
-KAIFA_LIST_1 = KAIFA_HEADER + kaifa_list(frames.double_long_unsigned(1234))
-KAIFA_LIST_2 = KAIFA_HEADER + kaifa_list_2_single_phase(
-    frames.double_long_unsigned(5432)
-)
+KAIFA_LIST_1 = kaifa_message(frames.double_long_unsigned(1234))
+KAIFA_LIST_2 = kaifa_list_2_single_phase(frames.double_long_unsigned(5432))
 # List with OBIS codes and no time in the APDU header, as Kaifa sends in Sweden.
-KAIFA_OBIS_LIST = (
-    HEADER_WITHOUT_TIME
-    + b"\x02\x04"
+KAIFA_OBIS_LIST = frames.data_notification(
+    b"\x02\x04"
     + frames.obis("1.0.1.7.0.255")
     + frames.double_long_unsigned(1234)
     + frames.obis("1.0.2.7.0.255")
@@ -211,7 +202,9 @@ def test_synthetic_kaifa_lists_are_decoded() -> None:
 
 
 @pytest.mark.parametrize(
-    "payload", [KAIFA_LIST_1, KAIFA_LIST_2], ids=["list-1", "list-2"]
+    "payload",
+    [KAIFA_LIST_1, KAIFA_LIST_2, KAIFA_OBIS_LIST],
+    ids=["list-1", "list-2", "obis-list"],
 )
 def test_kaifa_list_is_decoded_as_kaifa_after_kamstrup_success(payload: bytes) -> None:
     decoder = AutoDecoder()
@@ -226,25 +219,9 @@ def test_kaifa_list_is_decoded_as_kaifa_after_kamstrup_success(payload: bytes) -
     assert decoder.previous_success_decoder == "Kaifa_frame"
 
 
-def test_kaifa_obis_list_is_decoded_after_kamstrup_success() -> None:
-    decoder = AutoDecoder()
-    assert decoder.decode_message_payload(KAMSTRUP_LIST) is not None
-
-    decoded = decoder.decode_message_payload(KAIFA_OBIS_LIST)
-
-    assert decoded is not None
-    assert decoded["meter_manufacturer"] == "Kaifa"
-    assert decoded["active_power_import"] == 1234
-
-
 def kaifa_list_3_single_phase_with_number_as_time() -> bytes:
     values = [frames.double_long_unsigned(0)] * 11
-    return KAIFA_HEADER + kaifa_list(
-        octet_string("KFM_001"),
-        octet_string("6970631400000001"),
-        octet_string("MA304H3E"),
-        *values,
-    )
+    return kaifa_message(*KAIFA_LIST_START, *values)
 
 
 MALFORMED_PAYLOADS = [
@@ -257,26 +234,25 @@ MALFORMED_PAYLOADS = [
         id="kamstrup-unknown-obis",
     ),
     pytest.param(
-        frames.LLC
-        + bytes.fromhex("0f40000000")
-        + cosem_date_time(second=0xFF)
-        + kaifa_list(frames.double_long_unsigned(1234)),
+        frames.data_notification(
+            frames.structure(frames.double_long_unsigned(1234)),
+            cosem_date_time(second=0xFF),
+        ),
         id="second-not-specified",
     ),
     pytest.param(
-        KAIFA_HEADER
-        + kaifa_list(
+        kaifa_message(
             frames.double_long_unsigned(1234), frames.double_long_unsigned(1234)
         ),
         id="kaifa-unknown-list-length",
     ),
     # The form of two frames in a public capture (smartmeter-obis issue 16).
     pytest.param(
-        HEADER_WITHOUT_TIME + kaifa_list(frames.double_long_unsigned(1234)),
+        frames.data_notification(frames.structure(frames.double_long_unsigned(1234))),
         id="kaifa-no-time-in-apdu",
     ),
     pytest.param(
-        KAIFA_HEADER + kaifa_list_2_single_phase(current=b"\x00"),
+        kaifa_list_2_single_phase(current=b"\x00"),
         id="kaifa-null-data-value",
     ),
     pytest.param(
@@ -322,13 +298,15 @@ def test_each_known_payload_is_accepted_by_exactly_one_decoder() -> None:
     assert accepted == {payload.hex(): [name] for name, payload in payloads}
 
 
-def _fake_decoder(name: str, accepts: set[bytes]) -> Callable[[bytes], Any]:
+def _fake_decoder(name: str, accepts: set[bytes]) -> tuple[str, Callable[[bytes], Any]]:
+    """A decoder named name that decodes only the given payloads."""
+
     def decode(payload: bytes) -> dict[str, Any]:
         if payload not in accepts:
             raise ValueError(name)
         return {"decoder": name}
 
-    return decode
+    return name, decode
 
 
 def _raising_decoder(exception: BaseException) -> Callable[[bytes], Any]:
@@ -370,7 +348,6 @@ def test_memory_and_recursion_errors_are_not_caught(
         AutoDecoder().decode_message_payload(b"x")
 
 
-@pytest.mark.xfail(reason="the first decoder that accepts is used", strict=True)
 def test_ambiguous_payload_is_decoded_by_the_family_last_known(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -378,9 +355,9 @@ def test_ambiguous_payload_is_decoded_by_the_family_last_known(
         AutoDecoder,
         "payload_decoder_functions",
         [
-            ("A_frame", _fake_decoder("A_frame", {b"both"})),
-            ("B_frame", _fake_decoder("B_frame", {b"both"})),
-            ("B_notification_body", _fake_decoder("B_notification_body", {b"b"})),
+            _fake_decoder("A_frame", {b"both"}),
+            _fake_decoder("B_frame", {b"both"}),
+            _fake_decoder("B_notification_body", {b"b"}),
         ],
     )
     decoder = AutoDecoder()

@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from datetime import datetime
-from typing import ClassVar
+from typing import Any, ClassVar
 
 import construct
 
@@ -19,10 +19,23 @@ class AutoDecoder:
     """
     Use this class to easily decode any supported meter message formats into a common dictionary format.
 
-    The class tries all decoders until success or no more decoders.
-    The successful decoder is stored and tried as the first decoder next time.
+    Every decoder is tried on each message. When exactly one decodes it, that result
+    is used. When more than one does, the result from the decoder of the same family
+    as the last unambiguous message is used; if there is no such message yet, or none
+    of the accepting decoders is of that family, the first accepting decoder in
+    ``payload_decoder_functions`` is used. This is logged: a warning the first time,
+    then at debug level. The result does not depend on which messages came before,
+    except for such ambiguous messages.
+
+    A decoder rejects a message by raising ``construct.ConstructError`` or
+    ``ValueError``. Any other error from a decoder is taken as a rejection too, and
+    logged with its traceback: a warning the first time for each decoder and error
+    type, then at debug level. ``MemoryError`` and ``RecursionError`` are raised.
     """
 
+    # The family of a decoder (the manufacturer, or the format for P1) is the part of
+    # its name before the first "_", or the whole name. Ambiguous messages are decided
+    # by it, so renaming a decoder changes behaviour.
     payload_decoder_functions: ClassVar[
         list[tuple[str, Callable[[bytes], dict[str, str | int | float | datetime]]]]
     ] = [
@@ -37,19 +50,20 @@ class AutoDecoder:
 
     def __init__(self) -> None:
         """Initialize AutoDecoder."""
-        self.__previous_success: int | None = None
-        # Unexpected errors already logged as a warning, by decoder and error type.
-        self.__reported_errors: set[tuple[str, type[Exception]]] = set()
+        self.__previous_success: str | None = None
+        # Manufacturer of the last message only one decoder could decode.
+        self.__known_family: str | None = None
+        # What has already been logged as a warning (an unexpected error by decoder and
+        # error type, or a set of decoders that accepted the same message).
+        self.__warned: set[tuple[object, ...]] = set()
 
     @property
     def previous_success_decoder(self) -> str | None:
-        """Return the name of the previous successful decoder function, or None if none previous success."""
-        if self.__previous_success is not None:
-            decoder_name, _ = AutoDecoder.payload_decoder_functions[
-                self.__previous_success
-            ]
-            return decoder_name
-        return None
+        """Return the name of the decoder of the last decoded message, or None if none was decoded.
+
+        It is not reset when later messages are not decoded.
+        """
+        return self.__previous_success
 
     def decode_message_payload(
         self, payload: bytes
@@ -57,7 +71,7 @@ class AutoDecoder:
         """
         Decode meter message payload as a dictionary.
 
-        The previous meter decoder used with success is used first. Then other meter decoders are tried.
+        Every decoder is tried; see the class docstring for which result is used.
         :rtype: dictionary or None if none of the decoders worked.
         """
         return self._decode(payload, None)
@@ -68,7 +82,7 @@ class AutoDecoder:
         """
         Decode meter message as a dictionary.
 
-        The previous meter decoder used with success is used first. Then other meter decoders are tried.
+        Every decoder is tried; see the class docstring for which result is used.
         :rtype: dictionary or None if none of the decoders worked.
         """
         if not message.payload:
@@ -78,15 +92,8 @@ class AutoDecoder:
     def _decode(
         self, payload: bytes, message: MeterMessageBase | None
     ) -> dict[str, str | int | float | datetime] | None:
-        previous_success_index = (
-            self.__previous_success if self.__previous_success else 0
-        )
-
-        for i in range(len(AutoDecoder.payload_decoder_functions)):
-            index = (i + previous_success_index) % len(
-                AutoDecoder.payload_decoder_functions
-            )
-            name, decoder = AutoDecoder.payload_decoder_functions[index]
+        accepted: list[tuple[str, dict[str, str | int | float | datetime]]] = []
+        for name, decoder in AutoDecoder.payload_decoder_functions:
             try:
                 decoded = (
                     dlde.decode_p1_readout(message)
@@ -94,20 +101,48 @@ class AutoDecoder:
                     else decoder(payload)
                 )
             except (construct.ConstructError, ValueError):
-                pass
+                continue
             except (MemoryError, RecursionError):
                 raise
-            except Exception as ex:  # noqa: BLE001 - a decoder must never break the caller
-                self._log_unexpected_error(name, ex)
-            else:
-                self.__previous_success = index
-                return decoded
+            except Exception as ex:  # noqa: BLE001 - an unexpected error in one decoder must not stop the others
+                self._warn_first_time(
+                    ("error", name, type(ex)),
+                    "Unexpected error in decoder %s",
+                    name,
+                    exc_info=True,
+                )
+                continue
+            accepted.append((name, decoded))
 
-        return None
+        if not accepted:
+            return None
+        if len(accepted) == 1:
+            name, decoded = accepted[0]
+            self.__known_family = _family(name)
+        else:
+            names = tuple(name for name, _ in accepted)
+            name, decoded = next(
+                (a for a in accepted if _family(a[0]) == self.__known_family),
+                accepted[0],
+            )
+            self._warn_first_time(
+                ("ambiguity", names),
+                "Message decoded by several decoders %s, using %s",
+                names,
+                name,
+            )
+        self.__previous_success = name
+        return decoded
 
-    def _log_unexpected_error(self, name: str, ex: Exception) -> None:
-        """Log an error that is a bug in a decoder: a warning the first time, then debug."""
-        key = (name, type(ex))
-        level = logging.DEBUG if key in self.__reported_errors else logging.WARNING
-        self.__reported_errors.add(key)
-        _LOGGER.log(level, "Unexpected error in decoder %s", name, exc_info=True)
+    def _warn_first_time(
+        self, key: tuple[object, ...], msg: str, *args: object, **kwargs: Any
+    ) -> None:
+        """Log as a warning the first time for this key in this AutoDecoder, then at debug level."""
+        level = logging.DEBUG if key in self.__warned else logging.WARNING
+        self.__warned.add(key)
+        _LOGGER.log(level, msg, *args, **kwargs)
+
+
+def _family(decoder_name: str) -> str:
+    """Return the family of a decoder, the part of its name before the first _."""
+    return decoder_name.split("_", 1)[0]

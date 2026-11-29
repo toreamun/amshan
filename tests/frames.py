@@ -53,6 +53,17 @@ def obis(code: str) -> bytes:
     return b"\x09\x06" + bytes(int(x) for x in code.split("."))
 
 
+def octet_string(text: str) -> bytes:
+    """Encode ASCII text as a COSEM octet-string, as Kaifa sends its list version."""
+    data = text.encode("ascii")
+    return b"\x09" + bytes([len(data)]) + data
+
+
+def structure(*elements: bytes) -> bytes:
+    """Encode a COSEM structure of the given elements."""
+    return b"\x02" + bytes([len(elements)]) + b"".join(elements)
+
+
 def visible_string(text: str) -> bytes:
     """Encode a COSEM visible-string."""
     data = text.encode("ascii")
