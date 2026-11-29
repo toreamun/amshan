@@ -600,9 +600,6 @@ def test_frame_with_flag_octet_in_header(where: str) -> None:
     assert _valid(read) == [frame[1:-1]]
 
 
-@pytest.mark.xfail(
-    reason="flag octet in the HDLC header delays the following frames", strict=True
-)
 @pytest.mark.parametrize("where", list(HEADER_FIELDS))
 def test_frame_with_flag_octet_in_header_does_not_delay_next_frame(
     where: str,
@@ -785,14 +782,24 @@ class TestReaderBuffer:
             "all-consumed",
         ],
     )
-    def test_trim_buffer_to_flag_or_end(
+    def test_skip_to_flag_or_end(
         self, data: bytes, popped: int, expected: bytes
     ) -> None:
         buffer = self._filled(data, popped)
 
-        buffer.trim_buffer_to_flag_or_end()
+        buffer.skip_to_flag_or_end()
 
         assert self._rest(buffer) == expected
+
+    def test_skip_to_flag_or_end_does_not_copy(self) -> None:
+        """Hunting starts once per rejected header, so a copy would be quadratic."""
+        buffer = self._filled(b"\x01\x02\x7e\x03")
+        data = buffer._buffer
+
+        buffer.skip_to_flag_or_end()
+
+        assert buffer._buffer is data
+        assert self._rest(buffer) == b"\x7e\x03"
 
     def test_trim_to_current_position_keeps_unread_and_accepts_more(self) -> None:
         buffer = self._filled(b"\x01\x02\x03", popped=2)
@@ -844,7 +851,7 @@ def test_reader_buffer_matches_simple_model(
         elif operation == "trim_current":
             buffer.trim_buffer_to_current_position()
         else:
-            buffer.trim_buffer_to_flag_or_end()
+            buffer.skip_to_flag_or_end()
             flag = unread.find(b"\x7e")
             unread = b"" if flag == -1 else unread[flag:]
         assert buffer.is_available == bool(unread)
@@ -975,7 +982,6 @@ def test_large_chunk_of_noise_before_a_frame() -> None:
     assert _valid(read) == [frame[1:-1]]
 
 
-@pytest.mark.xfail(reason="text between frames is read as a frame", strict=True)
 def test_text_between_frames_does_not_delay_them() -> None:
     """Some meters may send an ASCII identification before each frame."""
     frame = _aidon_frame()
@@ -987,7 +993,6 @@ def test_text_between_frames_does_not_delay_them() -> None:
     assert _valid(read) == [frame[1:-1]] * 3
 
 
-@pytest.mark.xfail(reason="a wrong HCS is not checked", strict=True)
 def test_frames_after_header_with_wrong_hcs_are_not_delayed() -> None:
     frame = _aidon_frame()
     # A header claiming 2047 octets, but with a wrong HCS, so its length is not
