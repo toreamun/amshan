@@ -86,7 +86,7 @@ def boolean(value: bool) -> bytes:
 
 
 def unsigned(value: int) -> bytes:
-    """Encode a COSEM unsigned (type 17, 8 bit)."""
+    """Encode a COSEM unsigned (type 17, unsigned 8 bit)."""
     return b"\x11" + value.to_bytes(1, "big")
 
 
@@ -96,8 +96,18 @@ def long64(value: int) -> bytes:
 
 
 def long64_unsigned(value: int) -> bytes:
-    """Encode a COSEM long64-unsigned (type 21)."""
+    """Encode a COSEM long64-unsigned (type 21, unsigned 64 bit)."""
     return b"\x15" + value.to_bytes(8, "big")
+
+
+def integer(value: int) -> bytes:
+    """Encode a COSEM integer (type 15, signed 8 bit)."""
+    return b"\x0f" + value.to_bytes(1, "big", signed=True)
+
+
+def long(value: int) -> bytes:
+    """Encode a COSEM long (type 16, signed 16 bit)."""
+    return b"\x10" + value.to_bytes(2, "big", signed=True)
 
 
 def long_unsigned(value: int) -> bytes:
