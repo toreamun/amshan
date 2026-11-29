@@ -9,6 +9,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from han import hdlc
+from han.fastframecheck import FastFrameCheckSequence16
 from tests import frames
 
 FLAG_SEQUENCE = "7e"
@@ -1015,3 +1016,20 @@ def test_reader_buffer_stays_bounded_with_garbage() -> None:
         assert len(reader._buffer._buffer) <= hdlc.HdlcFrame.MAX_FRAME_LENGTH + 500
         assert len(reader._raw_frame_data) <= hdlc.HdlcFrame.MAX_FRAME_LENGTH + 1
     assert valid > 0
+
+
+def test_fcs_matches_the_green_book_test_sequence() -> None:
+    """Green Book Ed. 9, 8.5.1: the frame 0x03 0x3F has the FCS octets 0x5B 0xEC."""
+    assert frames.checksum(b"\x03\x3f") == b"\x5b\xec"
+
+
+def test_fcs_matches_the_crc_catalogue() -> None:
+    """CRC-16/IBM-SDLC in the CRC catalogue: check 0x906E and residue 0xF0B8."""
+    data = b"123456789"
+    fcs = FastFrameCheckSequence16.compute_checksum(data, 0, len(data))
+    check = FastFrameCheckSequence16()
+    for byte in data + fcs.to_bytes(2, "little"):
+        check.update(byte)
+
+    assert fcs == 0x906E
+    assert check.is_good
