@@ -19,18 +19,21 @@ class AutoDecoder:
     """
     Use this class to easily decode any supported meter message formats into a common dictionary format.
 
-    Every decoder is tried on each message. When exactly one decodes it, that result
+    Every decoder is tried on each message that is not empty. When exactly one decodes it, that result
     is used. When more than one does, the result from the decoder of the same family
     as the last unambiguous message is used; if there is no such message yet, or none
     of the accepting decoders is of that family, the first accepting decoder in
-    ``payload_decoder_functions`` is used. This is logged: a warning the first time,
-    then at debug level. The result does not depend on which messages came before,
-    except for such ambiguous messages.
+    ``payload_decoder_functions`` is used. This is logged: a warning the first time
+    for each set of decoders and decoder used, then at debug level. The result does
+    not depend on which messages came before, except for such ambiguous messages.
+    A message no decoder accepts is logged at debug level, with why each rejected it.
 
     A decoder rejects a message by raising ``construct.ConstructError`` or
     ``ValueError``. Any other error from a decoder is taken as a rejection too, and
     logged with its traceback: a warning the first time for each decoder and error
     type, then at debug level. ``MemoryError`` and ``RecursionError`` are raised.
+    Errors inside ``construct.Select`` and ``construct.GreedyRange`` are caught by
+    construct itself and end up as rejections.
     """
 
     # The family of a decoder (the manufacturer, or the format for P1) is the part of
@@ -93,6 +96,10 @@ class AutoDecoder:
         self, payload: bytes, message: MeterMessageBase | None
     ) -> dict[str, str | int | float | datetime] | None:
         accepted: list[tuple[str, dict[str, str | int | float | datetime]]] = []
+        # Why each decoder rejected the message, kept as text (and only for debug
+        # logging): an exception would keep this frame alive through its traceback.
+        debug = _LOGGER.isEnabledFor(logging.DEBUG)
+        rejected: list[str] = []
         for name, decoder in AutoDecoder.payload_decoder_functions:
             try:
                 decoded = (
@@ -100,7 +107,9 @@ class AutoDecoder:
                     if name == "P1" and isinstance(message, dlde.DataReadout)
                     else decoder(payload)
                 )
-            except (construct.ConstructError, ValueError):
+            except (construct.ConstructError, ValueError) as ex:
+                if debug:
+                    rejected.append(f"{name}: {type(ex).__name__}: {ex}")
                 continue
             except (MemoryError, RecursionError):
                 raise
@@ -111,10 +120,18 @@ class AutoDecoder:
                     name,
                     exc_info=True,
                 )
+                if debug:
+                    rejected.append(f"{name}: {type(ex).__name__}: {ex}")
                 continue
             accepted.append((name, decoded))
 
         if not accepted:
+            if debug:
+                _LOGGER.debug(
+                    "No decoder accepted message of %d bytes: %s",
+                    len(payload),
+                    "; ".join(rejected),
+                )
             return None
         if len(accepted) == 1:
             name, decoded = accepted[0]
@@ -126,7 +143,7 @@ class AutoDecoder:
                 accepted[0],
             )
             self._warn_first_time(
-                ("ambiguity", names),
+                ("ambiguity", names, name),
                 "Message decoded by several decoders %s, using %s",
                 names,
                 name,
