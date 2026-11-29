@@ -254,6 +254,11 @@ def date_time_value(value: Any) -> datetime.datetime | None:
     return time
 
 
+def is_null_data(value: Any) -> bool:
+    """Return whether a value read by Field is null-data, the value of an object not there."""
+    return isinstance(value, construct.Container) and "_null_peek" in value
+
+
 # field types
 
 # The integer types by type code, read by Field and by integer_of_type. enum is not

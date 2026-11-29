@@ -243,10 +243,6 @@ MALFORMED_PAYLOADS = [
         id="kaifa-unknown-list-length",
     ),
     pytest.param(
-        kaifa_list_2_single_phase(current=b"\x00"),
-        id="kaifa-null-data-value",
-    ),
-    pytest.param(
         kaifa_list_3_single_phase_with_number_as_time(),
         id="kaifa-number-as-time",
     ),
@@ -267,9 +263,7 @@ def test_malformed_payload_does_not_raise(payload: bytes) -> None:
 
 
 # Errors in the decoders that AutoDecoder catches as unexpected.
-DECODER_ERRORS: dict[str, type[Exception]] = {
-    "kaifa-null-data-value": TypeError,
-}
+DECODER_ERRORS: dict[str, type[Exception]] = {}
 
 
 @pytest.mark.parametrize(
@@ -570,11 +564,6 @@ def test_message_with_no_time_in_the_header_is_decoded_without_it(
     assert "meter_datetime" not in decoded
 
 
-@pytest.mark.xfail(
-    raises=TypeError,
-    reason="a Kaifa null-data value is scaled as a number",
-    strict=True,
-)
 @pytest.mark.parametrize(
     "message",
     [

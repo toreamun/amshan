@@ -192,7 +192,8 @@ def _normalize_parsed_value_elements(
         msg = f"Not a Kaifa list: {first}"
         raise ValueError(msg)
 
-    for measure in list_items:
+    # Null-data as a value: the object is not there.
+    for measure in (x for x in list_items if not cosem.is_null_data(x.value)):
         element_name = current_list_names[measure.index]
 
         if element_name == obis_map.FIELD_METER_DATETIME:
@@ -223,7 +224,7 @@ def _normalize_parsed_obis_elements(
         msg = "Empty Kaifa list"
         raise ValueError(msg)
 
-    for measure in list_items:
+    for measure in (x for x in list_items if not cosem.is_null_data(x.value)):
         obis_group_cdr = Obis.from_string(measure.obis).to_group_cdr_str()
         if obis_group_cdr in obis_map.obis_name_map:
             element_name = obis_map.obis_name_map[obis_group_cdr]
