@@ -813,6 +813,18 @@ class TestReaderBuffer:
         assert buffer._buffer is data
         assert self._rest(buffer) == b"\x7e\x03"
 
+    @pytest.mark.xfail(reason="unread inserts in the middle of the buffer", strict=True)
+    def test_unread_of_octets_just_read_does_not_copy(self) -> None:
+        """Reading again starts once per rejected header, so a copy would be quadratic."""
+        buffer = self._filled(b"\x01\x02\x7e\x03", popped=3)
+        data = buffer._buffer
+
+        buffer.unread(b"\x02\x7e")
+
+        assert buffer._buffer is data
+        assert len(data) == 4
+        assert self._rest(buffer) == b"\x02\x7e\x03"
+
     def test_trim_to_current_position_keeps_unread_and_accepts_more(self) -> None:
         buffer = self._filled(b"\x01\x02\x03", popped=2)
 
@@ -1044,7 +1056,50 @@ def test_server_address_longer_than_four_octets_is_given_up() -> None:
 
     read = hdlc.HdlcFrameReader(use_octet_stuffing=False).read(long_address)
 
-    assert _valid(read) == []
+    # Given up at the seventh octet, the first that must have been the control field.
+    assert [(f.as_bytes, f.is_valid) for f in read] == [(long_address[1:8], False)]
+
+
+def test_server_address_of_four_octets_is_read() -> None:
+    information = frames.data_notification(frames.aidon_list())
+    frame = frames.hdlc_frame(information, source=b"\x02\x02\x02\x03")
+
+    read = hdlc.HdlcFrameReader(use_octet_stuffing=False).read(frame)
+
+    assert _valid(read) == [frame[1:-1]]
+
+
+def test_header_given_up_is_returned_when_the_header_is_read() -> None:
+    """The invalid frame comes in the read call that completes the header."""
+    broken = _frame_with_wrong_hcs(correct_fcs=False)
+    reader = hdlc.HdlcFrameReader(use_octet_stuffing=False)
+
+    read = reader.read(broken[:9])
+
+    assert [(f.as_bytes, f.is_valid) for f in read] == [(broken[1:9], False)]
+
+
+def test_cut_header_whose_flag_opens_the_next_frame_is_not_returned() -> None:
+    """A header given up with a flag read as header data was a frame cut short."""
+    frame = _aidon_frame()
+
+    read = hdlc.HdlcFrameReader(use_octet_stuffing=False).read(frame[:5] + frame)
+
+    assert [f.as_bytes for f in read] == [frame[1:-1]]
+
+
+@pytest.mark.xfail(
+    reason="a cut frame with a valid header needs a timeout", strict=True
+)
+def test_frame_after_a_cut_frame_with_valid_header() -> None:
+    """The header claims 2047 octets and is right, so its length is trusted."""
+    header = b"\xa7\xff\x03\x03\x10"
+    cut = b"\x7e" + header + frames.checksum(header)
+    short = frames.hdlc_frame(b"")
+
+    read = hdlc.HdlcFrameReader(use_octet_stuffing=False).read(cut + short)
+
+    assert _valid(read) == [short[1:-1]]
 
 
 def test_frames_after_header_with_wrong_hcs_are_not_delayed() -> None:
