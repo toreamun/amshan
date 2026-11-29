@@ -26,10 +26,13 @@ See docs/references.md for the documents referred to.
 from __future__ import annotations
 
 import datetime
+import logging
 from decimal import Decimal
 from typing import Any
 
 import construct
+
+_LOGGER = logging.getLogger(__name__)
 
 # Blue Book Ed. 13, 4.1.5, table 2 (Common data types)
 # NOTE: Not all types are defined here
@@ -103,6 +106,16 @@ DEVIATION_NOT_SPECIFIED = -0x8000
 # Special values: month 0xFD daylight saving end and 0xFE daylight saving begin; day of
 # month 0xFD the second last and 0xFE the last day of the month.
 _SPECIAL_MONTHS_AND_DAYS = (0xFD, 0xFE)
+_DATE_TIME_PARTS = (
+    "year",
+    "month",
+    "day_of_month",
+    "hour",
+    "minute",
+    "second",
+    "hundredths_of_second",
+    "deviation",
+)
 
 ObisCode = construct.ExprAdapter(
     construct.Int8ub[6],
@@ -128,11 +141,13 @@ def _allowed(value: int | None, low: int, high: int, *special: int) -> bool:
 
 
 def _in_range(ctx: construct.Container) -> bool:
-    """Return whether every part of a date-time is in the range of 4.1.6.1."""
+    """Return whether the parts of a date-time are in the ranges of 4.1.6.1.
+
+    The day of week is not checked: it is not needed for the time.
+    """
     return (
         _allowed(ctx.month, 1, 12, *_SPECIAL_MONTHS_AND_DAYS)
         and _allowed(ctx.day_of_month, 1, 31, *_SPECIAL_MONTHS_AND_DAYS)
-        and _allowed(ctx.day_of_week, 1, 7)
         and _allowed(ctx.hour, 0, 23)
         and _allowed(ctx.minute, 0, 59)
         and _allowed(ctx.second, 0, 59)
@@ -144,26 +159,37 @@ def _in_range(ctx: construct.Container) -> bool:
 def _to_datetime(ctx: construct.Container) -> datetime.datetime | None:
     """Return the point in time of a date-time, or None when it is not one.
 
-    Raise ValueError for a date that does not exist, such as 30 February.
+    It is not one when year, month, day of month, hour, minute or second is not
+    specified, when month or day of month is a special value (a pattern for repeated
+    dates or times), when a part is out of range, or when the date does not exist or
+    is out of the years Python can hold. The datetime has no time zone when the
+    deviation is not specified, and hundredths not specified are taken as 0.
     """
     parts = (ctx.year, ctx.month, ctx.day_of_month, ctx.hour, ctx.minute, ctx.second)
-    if any(part is None for part in parts) or (
-        ctx.month in _SPECIAL_MONTHS_AND_DAYS
+    if (
+        any(part is None for part in parts)
+        or ctx.month in _SPECIAL_MONTHS_AND_DAYS
         or ctx.day_of_month in _SPECIAL_MONTHS_AND_DAYS
+        or not _in_range(ctx)
     ):
         return None
-    return datetime.datetime(
-        ctx.year,
-        ctx.month,
-        ctx.day_of_month,
-        ctx.hour,
-        ctx.minute,
-        ctx.second,
-        ctx.hundredths_of_second * 10000 if ctx.hundredths_of_second is not None else 0,
-        datetime.timezone(datetime.timedelta(minutes=-ctx.deviation))
-        if ctx.deviation is not None
-        else None,
-    )
+    try:
+        return datetime.datetime(
+            ctx.year,
+            ctx.month,
+            ctx.day_of_month,
+            ctx.hour,
+            ctx.minute,
+            ctx.second,
+            ctx.hundredths_of_second * 10000
+            if ctx.hundredths_of_second is not None
+            else 0,
+            datetime.timezone(datetime.timedelta(minutes=-ctx.deviation))
+            if ctx.deviation is not None
+            else None,
+        )
+    except ValueError:  # a date that does not exist, such as 30 February
+        return None
 
 
 # Blue Book Ed. 13, 4.1.6.1 (Date and time formats)
@@ -222,10 +248,15 @@ DateTime = construct.Struct(
         ),
     ),
     construct.If(construct.this.clock_status_byte == NOT_SPECIFIED, construct.Int8ub),
-    construct.Check(_in_range),
-    # None when a part is not specified or is one of the special months and days: such a
-    # date-time is a pattern (for repeated dates), not a point in time.
+    # None when the date-time is not a point in time; see _to_datetime.
     "datetime" / construct.Computed(_to_datetime),
+)
+
+# A date-time in an octet-string read by Field, where it must be told from text: parts
+# out of range make it text instead.
+_DateTimeOrText = construct.Select(
+    construct.ExprValidator(DateTime, lambda obj, _ctx: _in_range(obj)),
+    OctedStringText,
 )
 
 
@@ -251,12 +282,12 @@ def date_time_value(value: Any) -> datetime.datetime | None:
         msg = f"Not a COSEM date-time: {value!r}"
         raise ValueError(msg)
     time: datetime.datetime | None = value.datetime
+    if time is None:
+        _LOGGER.debug(
+            "Date-time is not a point in time and is left out: %s",
+            tuple(value[part] for part in _DATE_TIME_PARTS),
+        )
     return time
-
-
-def is_null_data(value: Any) -> bool:
-    """Return whether a value read by Field is null-data, the value of an object not there."""
-    return isinstance(value, construct.Container) and "_null_peek" in value
 
 
 # field types
@@ -287,9 +318,10 @@ def _type_code_to_type(
     return construct.Switch(
         type_code,
         {
-            CommonDataTypes.null_data: NullData,
+            # Only the tag: null-data is the value of an object that is not there.
+            CommonDataTypes.null_data: construct.Pass,
             **_INTEGER_TYPES,
-            CommonDataTypes.octet_string: construct.Select(DateTime, OctedStringText),
+            CommonDataTypes.octet_string: _DateTimeOrText,
             CommonDataTypes.visible_string: VisibleString,
         },
         default=construct.Error,
