@@ -37,12 +37,17 @@ CommonDataTypes = construct.Enum(
     null_data=0,
     array=1,
     structure=2,
+    boolean=3,  # TRUE or FALSE
+    double_long=5,  # Integer32 [-2 147 483 648...2 147 483 647]
     double_long_unsigned=6,  # Unsigned32 [0...4 294 967 295]
     octet_string=9,  # An ordered sequence of octets (8 bit bytes)
     visible_string=10,  # An ordered sequence of ASCII characters
     integer=15,  # Integer8 [-128...127]
     long=16,  # Integer16 [-32 768...32 767]
+    unsigned=17,  # Unsigned8 [0...255]
     long_unsigned=18,  # Unsigned16 [0...65 535]
+    long64=20,  # Integer64 [-2^63...2^63-1]
+    long64_unsigned=21,  # Unsigned64 [0...2^64-1]
     enum=22,  # as PhysicalUnits
 )
 
@@ -63,6 +68,23 @@ LongUnsigned = construct.Int16ub
 
 # Unsigned32 [0...4 294 967 295]
 DoubleLongUnsigned = construct.Int32ub
+
+# Integer32 [-2 147 483 648...2 147 483 647]
+DoubleLong = construct.Int32sb
+
+# Unsigned8 [0...255]
+Unsigned = construct.Int8ub
+
+# Integer64 [-2^63...2^63-1]
+Long64 = construct.Int64sb
+
+# Unsigned64 [0...2^64-1]
+Long64Unsigned = construct.Int64ub
+
+# Encoded as one octet; Blue Book Ed. 13, 4.1.5, table 2 gives only the values TRUE and
+# FALSE. 0 is read as FALSE and any other value as TRUE. Not read by Field: no meter we
+# know of sends it, and a boolean where a number is expected would be taken as 0 or 1.
+Boolean = construct.Flag
 
 VisibleString = construct.PascalString(construct.Int8ub, "ASCII")
 
@@ -184,6 +206,24 @@ NullData: construct.Struct = construct.Struct(
 
 # field types
 
+# The integer types by type code, read by Field and by integer_of_type. enum is not
+# among them: it is read only as the unit of a scaler-unit structure.
+_INTEGER_TYPES = {
+    CommonDataTypes.integer: Integer,
+    CommonDataTypes.unsigned: Unsigned,
+    CommonDataTypes.long: Long,
+    CommonDataTypes.long_unsigned: LongUnsigned,
+    CommonDataTypes.double_long: DoubleLong,
+    CommonDataTypes.double_long_unsigned: DoubleLongUnsigned,
+    CommonDataTypes.long64: Long64,
+    CommonDataTypes.long64_unsigned: Long64Unsigned,
+}
+
+
+def integer_of_type(type_code: Any) -> Any:
+    """Return a construct reading an integer of the COSEM type given by type_code; any other type fails."""
+    return construct.Switch(type_code, _INTEGER_TYPES, default=construct.Error)
+
 
 def _type_code_to_type(
     type_code: construct.Enum,
@@ -193,10 +233,7 @@ def _type_code_to_type(
         type_code,
         {
             CommonDataTypes.null_data: NullData,
-            CommonDataTypes.integer: Integer,
-            CommonDataTypes.long: Long,
-            CommonDataTypes.long_unsigned: LongUnsigned,
-            CommonDataTypes.double_long_unsigned: DoubleLongUnsigned,
+            **_INTEGER_TYPES,
             CommonDataTypes.octet_string: construct.Select(DateTime, OctedStringText),
             CommonDataTypes.visible_string: VisibleString,
         },

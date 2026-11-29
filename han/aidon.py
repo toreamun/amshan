@@ -24,15 +24,7 @@ Element: construct.Struct = construct.Struct(
             cosem.CommonDataTypes.octet_string: cosem.DateTime,
         },
         default=construct.Struct(
-            "unscaled_value"
-            / construct.Switch(
-                construct.this._.content_type,
-                {
-                    cosem.CommonDataTypes.double_long_unsigned: cosem.DoubleLongUnsigned,
-                    cosem.CommonDataTypes.long: cosem.Long,
-                    cosem.CommonDataTypes.long_unsigned: cosem.LongUnsigned,
-                },
-            ),
+            "unscaled_value" / cosem.integer_of_type(construct.this._.content_type),
             "scaler_unit" / cosem.ScalerUnitField,
             "value"
             / construct.Computed(
