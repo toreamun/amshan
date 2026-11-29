@@ -1016,26 +1016,27 @@ def _frame_with_wrong_hcs(*, correct_fcs: bool) -> bytes:
 
 
 @pytest.mark.parametrize(
-    "broken",
+    ("broken", "header_length"),
     [
-        _frame_with_wrong_hcs(correct_fcs=False)[:-1],
-        _frame_with_wrong_hcs(correct_fcs=True)[:-1],
-        b"\x7e\xa0\x50" + b"\x00" * 8,
+        (_frame_with_wrong_hcs(correct_fcs=False)[:-1], 8),
+        (_frame_with_wrong_hcs(correct_fcs=True)[:-1], 8),
+        (b"\x7e\xa0\x50" + b"\x00" * 8, 7),
     ],
     ids=["wrong hcs", "wrong hcs with correct fcs", "address too long"],
 )
-def test_header_given_up_is_returned_as_invalid_frame(broken: bytes) -> None:
+def test_header_given_up_is_returned_as_invalid_frame(
+    broken: bytes, header_length: int
+) -> None:
     """Octets that looked like a frame are returned as an invalid frame."""
     frame = _aidon_frame()
 
     read = hdlc.HdlcFrameReader(use_octet_stuffing=False).read(broken + frame)
 
     assert [f.is_valid for f in read] == [False, True]
-    assert read[0].as_bytes == broken[1:9]  # given up when the header was read
+    assert read[0].as_bytes == broken[1 : 1 + header_length]  # given up there
     assert read[1].as_bytes == frame[1:-1]
 
 
-@pytest.mark.xfail(reason="a server address of five octets is accepted", strict=True)
 def test_server_address_longer_than_four_octets_is_given_up() -> None:
     """The client address is one octet and the server address at most four."""
     information = frames.data_notification(frames.aidon_list())
