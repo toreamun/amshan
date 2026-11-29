@@ -216,7 +216,6 @@ READOUT = frames.p1_readout("ABC5TEST", ["1-0:1.7.0(00.500*kW)"])
 BAD_CRC_READOUT = READOUT[: READOUT.rindex(b"!") + 1] + b"0000\r\n"
 
 
-@pytest.mark.xfail(reason="invalid messages are logged as warnings", strict=True)
 @pytest.mark.parametrize(
     ("readers", "data"),
     [(hdlc_readers, BROKEN_FRAME), (lambda: [ModeDReader()], BAD_CRC_READOUT)],

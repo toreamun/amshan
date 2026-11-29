@@ -1175,7 +1175,6 @@ def test_fcs_matches_the_crc_catalogue() -> None:
     assert check.is_good
 
 
-@pytest.mark.xfail(reason="is_valid logs a warning", strict=True)
 def test_is_valid_of_invalid_frame_does_not_log(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

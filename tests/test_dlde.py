@@ -729,7 +729,6 @@ def test_p1_readout_data_lines_raise_value_error_for_non_ascii() -> None:
         _ = readout.data_lines
 
 
-@pytest.mark.xfail(reason="is_valid logs why a readout is invalid", strict=True)
 @pytest.mark.parametrize(
     "readout",
     [
