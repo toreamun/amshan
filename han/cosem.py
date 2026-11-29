@@ -1,4 +1,26 @@
-"""Contruct declarations for some COSEM types and structures."""
+"""
+Construct declarations for COSEM data types and the DLMS data-notification message.
+
+Meters push their readings with the DataNotification service, an unconfirmed service
+the server uses to push data (Green Book Ed. 9, 9.3.10). In an HDLC frame the message
+follows the LLC header E6 E7 00: destination LSAP 0xE6, source LSAP 0xE6 or 0xE7 and
+LLC quality 0x00 (Green Book Ed. 9, 8.3.2). The decoders read these three octets but
+do not check them.
+
+Each value starts with a tag giving its data type (Blue Book Ed. 13, 4.1.5, table 2).
+A date-time is twelve octets: year, month, day of month, day of week, hour, minute,
+second, hundredths, the deviation in minutes from local time to UTC (UTC is local
+time plus the deviation, so CET is -60), and the clock status. 0xFF (0xFFFF for the
+year, 0x8000 for the deviation) means "not specified" (Blue Book Ed. 13, 4.1.6.1).
+Here hundredths, deviation and clock status may be not specified; hour, minute and
+second are read as None when not specified, but such a date-time cannot be converted
+yet. A register value has a scaler, the power of ten to multiply by, and a unit (Blue
+Book Ed. 13, 4.3.2).
+
+Not all data types are supported; see ``CommonDataTypes``.
+
+See docs/references.md for the documents referred to.
+"""
 
 from __future__ import annotations
 
@@ -8,7 +30,7 @@ from typing import Any
 
 import construct
 
-# See COSEM blue Book table 2 (Common data types) in section 4.1.5 Common data types
+# Blue Book Ed. 13, 4.1.5, table 2 (Common data types)
 # NOTE: Not all types are defined here
 CommonDataTypes = construct.Enum(
     construct.Int8ub,
@@ -21,10 +43,10 @@ CommonDataTypes = construct.Enum(
     integer=15,  # Integer8 [-128...127]
     long=16,  # Integer16 [-32 768...32 767]
     long_unsigned=18,  # Unsigned16 [0...65 535]
-    enum=22,  # as CosemPhysicalUnits
+    enum=22,  # as PhysicalUnits
 )
 
-# See COSEM blue Book table 4 (Enumerated values for physical units) in section 4.3.2 Register
+# Blue Book Ed. 13, 4.3.2, table 4 (Enumerated values for physical units)
 # NOTE: Not all values are defined here
 PhysicalUnits = construct.Enum(
     construct.Int8ub, W=27, var=29, Wh=30, varh=32, A=33, V=35
@@ -67,7 +89,7 @@ OptionalDateTimeByte = construct.ExprAdapter(
     encoder=lambda obj, _ctx: obj if obj is not None else NOT_SPECIFIED,
 )
 
-# See COSEM blue Book section 4.1.6.1 Date and time formats
+# Blue Book Ed. 13, 4.1.6.1 (Date and time formats)
 DateTime = construct.Struct(
     construct.Const(0x0C, construct.Int8ub),  # expect length 12
     "year" / construct.Int16ub,
@@ -91,6 +113,9 @@ DateTime = construct.Struct(
         # Known bug: always true, because OptionalDateTimeByte already decodes 0xFF to None,
         # so a clock status of 0xFF is parsed as all flags set.
         construct.this.clock_status_byte != NOT_SPECIFIED,
+        # Known bug: 4.1.6.1 numbers the bits from bit 0 (least significant, invalid
+        # value) to bit 7 (daylight saving active), but BitStruct reads the most
+        # significant bit first, so these fields are in reverse order.
         construct.BitStruct(
             "invalid_value"
             / construct.BitsInteger(1)
