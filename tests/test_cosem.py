@@ -304,10 +304,6 @@ def test_field_reads_null_data_as_one_octet() -> None:
     assert two.parse(b"\x00\x00") == construct.Container(a=None, b=None)
 
 
-@pytest.mark.xfail(
-    reason="an octet-string with a year Python cannot hold is taken as a date-time",
-    strict=True,
-)
 def test_field_reads_octet_string_with_impossible_year_as_text() -> None:
     # Twelve ASCII octets (with control characters) that are in range except the year.
     encoded = bytes.fromhex("0c4142010206030405060000" + "00")[:13]

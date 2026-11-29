@@ -256,10 +256,17 @@ DateTime = construct.Struct(
     "datetime" / construct.Computed(_to_datetime),
 )
 
-# A date-time in an octet-string read by Field, where it must be told from text: parts
-# out of range make it text instead.
+# A date-time in an octet-string read by Field, where it must be told from text: with a
+# part out of range, or a year Python cannot hold, the octet-string is tried as text,
+# which fails when it is not ASCII.
 _DateTimeOrText = construct.Select(
-    construct.ExprValidator(DateTime, lambda obj, _ctx: _in_range(obj)),
+    construct.ExprValidator(
+        DateTime,
+        lambda obj, _ctx: (
+            _in_range(obj)
+            and (obj.year is None or datetime.MINYEAR <= obj.year <= datetime.MAXYEAR)
+        ),
+    ),
     OctedStringText,
 )
 
