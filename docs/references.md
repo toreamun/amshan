@@ -16,3 +16,4 @@ titles in the published table of contents; their text is not copied.
 | RFC 1662 | RFC 1662, *PPP in HDLC-like Framing*, 1994 | [RFC Editor](https://www.rfc-editor.org/rfc/rfc1662) | Free |
 | CRC catalogue | *Catalogue of parametrised CRC algorithms with 16 bits* (CRC-16/IBM-SDLC, CRC-16/ARC) | [CRC RevEng](https://reveng.sourceforge.io/crc-catalogue/16.htm) | Free |
 | Blue Book Ed. 13 | DLMS UA 1000-1 Ed. 13 Excerpt, *COSEM Interface Classes and OBIS Object Identification System*, 2019-05-08. An older free excerpt that includes the data types, date-time and OBIS chapters | [DLMS User Association](https://www.dlms.com/core-specifications/) (current edition) | Excerpt free, full edition paid |
+| Kamstrup 5512-2441 | Kamstrup 5512-2441 EN D1 12-2021, *Interface specification HAN-NVE module* (OMNIPOWER lists, scalers and meter types) | [NEK](https://www.nek.no/wp-content/uploads/2022/07/5512-2441_EN_D1_12-2021-HAN-NVE-module-interface-specification.pdf) | Free |
