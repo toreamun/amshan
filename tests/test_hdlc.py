@@ -1284,11 +1284,6 @@ def test_is_valid_of_invalid_frame_does_not_log(
     assert caplog.records == []
 
 
-@pytest.mark.xfail(
-    reason="a header given up is valid when its FCS happens to be right",
-    strict=True,
-    raises=AssertionError,
-)
 def test_header_given_up_with_a_correct_fcs_is_not_valid() -> None:
     """Addresses that never end, with a length of 7 and a correct FCS over it."""
     header = b"\xa0\x07\x00\x00\x00"
