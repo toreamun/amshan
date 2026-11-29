@@ -151,11 +151,11 @@ _FIELD_SCALING = {
 
 
 def _add_meter_time(
-    dictionary: dict[str, str | int | float | datetime], date_time: construct.Container
+    dictionary: dict[str, str | int | float | datetime], time: datetime | None
 ) -> None:
-    """Put the time of a COSEM date-time in the dictionary when it is a point in time."""
-    if date_time.datetime is not None:
-        dictionary[obis_map.FIELD_METER_DATETIME] = date_time.datetime
+    """Put the meter time in the dictionary when there is one."""
+    if time is not None:
+        dictionary[obis_map.FIELD_METER_DATETIME] = time
 
 
 def _normalize_parsed_value_elements(
@@ -167,7 +167,8 @@ def _normalize_parsed_value_elements(
 
     if hasattr(parsed, "information"):
         notification_body = parsed.information.notification_body
-        _add_meter_time(dictionary, parsed.information.DateTime)
+        header_time = parsed.information.DateTime
+        _add_meter_time(dictionary, header_time and header_time.datetime)
     else:
         notification_body = parsed
 
@@ -195,7 +196,7 @@ def _normalize_parsed_value_elements(
         element_name = current_list_names[measure.index]
 
         if element_name == obis_map.FIELD_METER_DATETIME:
-            _add_meter_time(dictionary, measure.value)
+            _add_meter_time(dictionary, measure.value.datetime)
         else:
             scale = _FIELD_SCALING.get(element_name)
             if scale:

@@ -135,7 +135,7 @@ class TestParseKaifa:
         """Parse SE list."""
         if llc_pdu is not None:
             parsed = kaifa.LlcPdu.parse(llc_pdu)
-            assert_apdu(parsed, 4194304, 0)
+            assert_apdu(parsed, 4194304, None)
             parsed_notification_body = parsed.information.notification_body
 
         if notification_body is not None:
