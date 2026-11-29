@@ -1008,11 +1008,6 @@ LIST_TIME = frames.date_time(hour=11)
 TIME_NOT_SPECIFIED = frames.date_time(hour=0xFF)
 
 
-@pytest.mark.xfail(
-    raises=(construct.ConstructError, ValueError),
-    reason="a time out of range rejects the whole message",
-    strict=True,
-)
 @pytest.mark.parametrize(
     ("decoder", "message"),
     [
@@ -1048,11 +1043,6 @@ def test_message_with_time_out_of_range_is_decoded_without_it(
         assert "meter_datetime" not in decoded
 
 
-@pytest.mark.xfail(
-    raises=construct.ConstructError,
-    reason="the day of week is checked though it is not used",
-    strict=True,
-)
 def test_kaifa_clock_with_day_of_week_0_is_decoded() -> None:
     decoded = kaifa.decode_frame_content(
         kaifa_list_3(b"\x09" + frames.date_time(day_of_week=0))
@@ -1149,11 +1139,6 @@ def test_aidon_clock_with_null_data_is_rejected() -> None:
         aidon.decode_frame_content(aidon_with_clock(b"\x00"))
 
 
-@pytest.mark.xfail(
-    raises=construct.ConstructError,
-    reason="null-data in Field takes the following null-data too",
-    strict=True,
-)
 @pytest.mark.parametrize(
     ("currents", "left_out"),
     [

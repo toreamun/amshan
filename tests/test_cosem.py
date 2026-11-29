@@ -198,14 +198,7 @@ OUT_OF_RANGE = [
     pytest.param(frames.date_time(hour=24, second=0xFF), id="hour-24-second-ns"),
 ]
 
-OUT_OF_RANGE_FAILS = pytest.mark.xfail(
-    raises=(construct.ConstructError, ValueError),
-    reason="a date-time out of range makes the parsing fail",
-    strict=True,
-)
 
-
-@OUT_OF_RANGE_FAILS
 @pytest.mark.parametrize("encoded", OUT_OF_RANGE)
 def test_date_time_out_of_range_has_no_datetime(encoded: bytes) -> None:
     assert cosem.DateTime.parse(encoded).datetime is None
@@ -225,11 +218,6 @@ def test_field_does_not_read_a_date_time_out_of_range(encoded: bytes) -> None:
         pytest.param(frames.date_time(day_of_week=8), id="day-of-week-8"),
         pytest.param(frames.date_time(day_of_week=0xFE), id="day-of-week-0xfe"),
     ],
-)
-@pytest.mark.xfail(
-    raises=construct.ConstructError,
-    reason="the day of week is checked though it is not used",
-    strict=True,
 )
 def test_day_of_week_does_not_matter_for_the_time(encoded: bytes) -> None:
     assert cosem.DateTime.parse(encoded).datetime == datetime.datetime(
@@ -270,11 +258,6 @@ def test_date_time_at_the_limits_of_the_calendar_has_datetime(encoded: bytes) ->
         pytest.param(frames.date_time(year=0xFFFE), id="year-0xfffe"),
     ],
 )
-@pytest.mark.xfail(
-    raises=ValueError,
-    reason="a date that Python cannot hold makes the parsing fail",
-    strict=True,
-)
 def test_date_time_that_python_cannot_hold_has_no_datetime(encoded: bytes) -> None:
     assert cosem.DateTime.parse(encoded).datetime is None
 
@@ -302,9 +285,6 @@ def test_date_time_value_rejects_what_is_not_a_date_time(value: object) -> None:
         cosem.date_time_value(value)
 
 
-@pytest.mark.xfail(
-    reason="null-data in Field takes the following null-data too", strict=True
-)
 def test_field_reads_null_data_as_one_octet() -> None:
     two = construct.Struct("a" / cosem.Field, "b" / cosem.Field)
 
