@@ -7,10 +7,6 @@ import pytest
 from han import cosem
 from tests import frames
 
-NOT_SUPPORTED = pytest.mark.xfail(
-    reason="the COSEM data type is not supported", strict=True
-)
-
 
 @pytest.mark.parametrize(
     ("encoded", "expected"),
@@ -20,17 +16,13 @@ NOT_SUPPORTED = pytest.mark.xfail(
         pytest.param(
             frames.double_long(-(2**31)),
             -(2**31),
-            marks=NOT_SUPPORTED,
             id="double-long",
         ),
-        pytest.param(frames.unsigned(255), 255, marks=NOT_SUPPORTED, id="unsigned"),
-        pytest.param(
-            frames.long64(-(2**63)), -(2**63), marks=NOT_SUPPORTED, id="long64"
-        ),
+        pytest.param(frames.unsigned(255), 255, id="unsigned"),
+        pytest.param(frames.long64(-(2**63)), -(2**63), id="long64"),
         pytest.param(
             frames.long64_unsigned(2**64 - 1),
             2**64 - 1,
-            marks=NOT_SUPPORTED,
             id="long64-unsigned",
         ),
     ],

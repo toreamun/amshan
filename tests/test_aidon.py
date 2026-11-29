@@ -723,9 +723,6 @@ class TestDecodeAidon:
         assert decoded["voltage_l3"] == 230.9
 
 
-@pytest.mark.xfail(
-    reason="COSEM double-long (signed 32 bit) is not supported", strict=True
-)
 def test_cosem_double_long_negative_value() -> None:
     """A signed 32 bit register value decodes to a negative number."""
     decoded = aidon.decode_frame_content(
@@ -762,9 +759,6 @@ def test_unknown_obis_code_is_keyed_by_cde_groups() -> None:
         frames.double_long(7),
     ],
     ids=["unsigned", "long64-unsigned", "long64", "double-long"],
-)
-@pytest.mark.xfail(
-    reason="Aidon registers support only three integer types", strict=True
 )
 def test_register_of_each_integer_type_is_decoded(value: bytes) -> None:
     decoded = aidon.decode_frame_content(

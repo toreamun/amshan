@@ -467,11 +467,6 @@ def test_kaifa_list_3_single_phase_is_decoded() -> None:
     assert decoded["reactive_power_export_total"] == 3
 
 
-@pytest.mark.xfail(
-    raises=construct.ConstructError,
-    strict=True,
-    reason="COSEM long64-unsigned is not supported",
-)
 def test_kaifa_list_3_with_64_bit_energy_is_decoded() -> None:
     # The Swedish MA304T4 sends the energy totals of list 3 as long64-unsigned.
     decoded = kaifa.decode_frame_content(
