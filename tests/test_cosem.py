@@ -73,3 +73,44 @@ def test_field_rejects_type_that_is_not_supported(type_code: int) -> None:
 def test_field_rejects_value_cut_short() -> None:
     with pytest.raises(construct.ConstructError):
         cosem.Field.parse(b"\x14" + bytes(7))
+
+
+def date_time_with_clock_status(status: int) -> bytes:
+    """A COSEM date-time (2019-12-16 07:59:40, no deviation) with the given clock status."""
+    return bytes.fromhex("0c07e30c1001073b28ff8000") + bytes([status])
+
+
+CLOCK_STATUS_BITS_REVERSED = pytest.mark.xfail(
+    reason="the clock status bits are read in reverse order", strict=True
+)
+
+
+@pytest.mark.parametrize(
+    ("status", "flag"),
+    [
+        pytest.param(0x01, "invalid_value", marks=CLOCK_STATUS_BITS_REVERSED),
+        pytest.param(0x02, "doubtful_value", marks=CLOCK_STATUS_BITS_REVERSED),
+        pytest.param(0x04, "different_clock_base", marks=CLOCK_STATUS_BITS_REVERSED),
+        pytest.param(0x08, "invalid_clock_status", marks=CLOCK_STATUS_BITS_REVERSED),
+        pytest.param(0x80, "daylight_saving_active", marks=CLOCK_STATUS_BITS_REVERSED),
+    ],
+)
+def test_clock_status_bit_sets_its_flag_alone(status: int, flag: str) -> None:
+    clock_status = cosem.DateTime.parse(
+        date_time_with_clock_status(status)
+    ).clock_status
+    flags = {
+        name: value for name, value in clock_status.items() if not name.startswith("_")
+    }
+
+    assert flags == {name: int(name == flag) for name in flags}
+
+
+@pytest.mark.xfail(
+    reason="a clock status of 0xFF is read as all flags set", strict=True
+)
+def test_clock_status_not_specified_is_none() -> None:
+    parsed = cosem.DateTime.parse(date_time_with_clock_status(0xFF))
+
+    assert parsed.clock_status is None
+    assert parsed.datetime.second == 40
