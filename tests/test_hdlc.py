@@ -1015,7 +1015,6 @@ def _frame_with_wrong_hcs(*, correct_fcs: bool) -> bytes:
     return bytes(frame)
 
 
-@pytest.mark.xfail(reason="a header given up is not returned", strict=True)
 @pytest.mark.parametrize(
     "broken",
     [
