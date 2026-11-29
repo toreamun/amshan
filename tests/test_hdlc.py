@@ -1282,3 +1282,57 @@ def test_is_valid_of_invalid_frame_does_not_log(
         assert not frame.is_valid
 
     assert caplog.records == []
+
+
+@pytest.mark.xfail(
+    reason="a header given up is valid when its FCS happens to be right",
+    strict=True,
+    raises=AssertionError,
+)
+def test_header_given_up_with_a_correct_fcs_is_not_valid() -> None:
+    """Addresses that never end, with a length of 7 and a correct FCS over it."""
+    header = b"\xa0\x07\x00\x00\x00"
+    given_up = header + frames.checksum(header)
+    frame = _aidon_frame()
+
+    read = hdlc.HdlcFrameReader(use_octet_stuffing=False).read(
+        b"\x7e" + given_up + frame
+    )
+
+    assert [(f.as_bytes, f.is_valid) for f in read] == [
+        (given_up, False),
+        (frame[1:-1], True),
+    ]
+
+
+@pytest.mark.xfail(
+    reason="the octets of a frame with a bad FCS are not logged",
+    strict=True,
+    raises=AssertionError,
+)
+def test_frame_with_bad_fcs_is_logged_with_its_octets(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    broken = bytearray(_aidon_frame())
+    broken[-3] ^= 0xFF
+
+    with caplog.at_level(logging.DEBUG, logger="han.hdlc"):
+        hdlc.HdlcFrameReader(use_octet_stuffing=False).read(bytes(broken))
+
+    assert broken[1:-1].hex() in caplog.text
+
+
+@pytest.mark.xfail(
+    reason="octets skipped after a header given up are not logged",
+    strict=True,
+    raises=AssertionError,
+)
+def test_octets_skipped_after_a_header_given_up_are_logged(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.DEBUG, logger="han.hdlc"):
+        hdlc.HdlcFrameReader(use_octet_stuffing=False).read(
+            b"\x7e\x41" + b"\xa0" * 40 + b"\x7e"
+        )
+
+    assert "Skipped 40 octets" in caplog.text
