@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import gc
 import logging
 from collections.abc import Callable
 from datetime import datetime
@@ -596,3 +598,171 @@ def test_p1_readout_message_is_decoded_with_its_identification() -> None:
     assert decoder.previous_success_decoder == "P1"
     assert decoded["meter_manufacturer_id"] == "LGF"
     assert decoded["meter_type_id"] == "E360"  # after the baud rate character
+
+
+# How AutoDecoder decides and logs.
+
+
+def _use_decoders(
+    monkeypatch: pytest.MonkeyPatch, *decoders: tuple[str, Callable[[bytes], Any]]
+) -> AutoDecoder:
+    monkeypatch.setattr(AutoDecoder, "payload_decoder_functions", list(decoders))
+    return AutoDecoder()
+
+
+def test_ambiguous_message_does_not_change_the_known_family(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    decoder = _use_decoders(
+        monkeypatch,
+        _fake_decoder("B_frame", {b"bc", b"ab"}),
+        _fake_decoder("A_frame", {b"a", b"ab"}),
+        _fake_decoder("C_frame", {b"bc"}),
+    )
+
+    assert decoder.decode_message_payload(b"a") == {"decoder": "A_frame"}
+    # A is not among those that accept, so the first that does is used.
+    assert decoder.decode_message_payload(b"bc") == {"decoder": "B_frame"}
+    assert decoder.previous_success_decoder == "B_frame"
+    # A is still the known family, though B comes first.
+    assert decoder.decode_message_payload(b"ab") == {"decoder": "A_frame"}
+    assert decoder.previous_success_decoder == "A_frame"
+
+
+def test_ambiguous_message_in_one_family_uses_the_first_decoder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    decoder = _use_decoders(
+        monkeypatch,
+        _fake_decoder("A_frame", {b"a"}),
+        _fake_decoder("B_frame", {b"aa"}),
+        _fake_decoder("A_notification_body", {b"aa"}),
+        _fake_decoder("A_other", {b"aa"}),
+    )
+
+    assert decoder.decode_message_payload(b"a") == {"decoder": "A_frame"}
+    assert decoder.decode_message_payload(b"aa") == {"decoder": "A_notification_body"}
+
+
+def test_message_not_decoded_keeps_the_state(monkeypatch: pytest.MonkeyPatch) -> None:
+    decoder = _use_decoders(
+        monkeypatch,
+        _fake_decoder("A_frame", {b"a", b"ab"}),
+        _fake_decoder("B_frame", {b"ab"}),
+    )
+
+    assert decoder.decode_message_payload(b"a") == {"decoder": "A_frame"}
+    assert decoder.decode_message_payload(b"x") is None
+    assert decoder.previous_success_decoder == "A_frame"
+    assert decoder.decode_message_payload(b"ab") == {"decoder": "A_frame"}
+
+
+def _warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+
+
+def test_unexpected_error_is_logged_with_traceback_per_decoder_and_type(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    errors = iter([AttributeError("bug"), AttributeError("bug"), KeyError("bug")])
+
+    def decode(_payload: bytes) -> dict[str, Any]:
+        raise next(errors)
+
+    decoder = _use_decoders(monkeypatch, ("Broken_frame", decode))
+
+    with caplog.at_level(logging.DEBUG, logger="han.autodecoder"):
+        for _ in range(3):
+            decoder.decode_message_payload(b"x")
+
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 2
+    assert all(r.exc_info is not None for r in warnings)
+
+
+def test_each_autodecoder_warns_on_its_own(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    _use_decoders(monkeypatch, ("Broken_frame", _raising_decoder(TypeError("bug"))))
+
+    with caplog.at_level(logging.DEBUG, logger="han.autodecoder"):
+        AutoDecoder().decode_message_payload(b"x")
+        AutoDecoder().decode_message_payload(b"x")
+
+    assert len(_warnings(caplog)) == 2
+
+
+def test_ambiguity_warning_names_the_decoder_used(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    decoder = _use_decoders(
+        monkeypatch,
+        _fake_decoder("A_frame", {b"ab", b"abc"}),
+        _fake_decoder("B_frame", {b"ab", b"abc"}),
+        _fake_decoder("C_frame", {b"abc"}),
+    )
+
+    with caplog.at_level(logging.DEBUG, logger="han.autodecoder"):
+        decoder.decode_message_payload(b"ab")
+        decoder.decode_message_payload(b"abc")
+
+    warnings = _warnings(caplog)
+    assert len(warnings) == 2
+    assert warnings[0].endswith("using A_frame")
+
+
+@pytest.mark.xfail(
+    strict=True, reason="a change of the decoder used is logged at debug level"
+)
+def test_ambiguous_message_warns_when_the_decoder_used_changes(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    decoder = _use_decoders(
+        monkeypatch,
+        _fake_decoder("A_frame", {b"ab"}),
+        _fake_decoder("B_frame", {b"ab", b"b"}),
+    )
+
+    with caplog.at_level(logging.DEBUG, logger="han.autodecoder"):
+        decoder.decode_message_payload(b"ab")
+        decoder.decode_message_payload(b"b")
+        assert decoder.decode_message_payload(b"ab") == {"decoder": "B_frame"}
+
+    assert [w.split()[-1] for w in _warnings(caplog)] == ["A_frame", "B_frame"]
+
+
+@pytest.mark.xfail(strict=True, reason="a message no decoder accepts is not logged")
+def test_message_no_decoder_accepts_is_logged_at_debug_level(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.DEBUG, logger="han.autodecoder"):
+        assert AutoDecoder().decode_message_payload(b"\x01\x02\x03") is None
+
+    (record,) = caplog.records
+    assert record.levelno == logging.DEBUG
+    assert "3 bytes" in record.getMessage()
+    assert "Aidon_frame" in record.getMessage()
+
+
+def _cyclic_garbage(action: Callable[[], object]) -> int:
+    gc.collect()
+    gc.disable()
+    try:
+        action()
+        return gc.collect()
+    finally:
+        gc.enable()
+
+
+def test_rejected_message_leaves_no_more_cyclic_garbage_than_the_decoders() -> None:
+    payload = b"\x01\x02\x03\x04\x05"
+
+    def run_decoders() -> None:
+        for _, decoder in AutoDecoder.payload_decoder_functions:
+            with contextlib.suppress(construct.ConstructError, ValueError):
+                decoder(payload)
+
+    decoders = _cyclic_garbage(run_decoders)
+    autodecoder = _cyclic_garbage(lambda: AutoDecoder().decode_message_payload(payload))
+
+    assert autodecoder <= decoders
