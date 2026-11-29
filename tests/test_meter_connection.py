@@ -127,6 +127,25 @@ class TestSmartMeterMessageProtocol:
         queue.get_nowait()
         assert not queue.get_nowait().is_valid
 
+    async def test_header_given_up_after_selection_is_queued_as_invalid(
+        self,
+    ) -> None:
+        queue: asyncio.Queue[Any] = asyncio.Queue()
+        protocol = SmartMeterMessageProtocol(queue, hdlc_readers())
+        protocol.connection_made(FakeTransport())  # type: ignore[arg-type]
+        protocol.data_received(FRAME)
+        queue.get_nowait()
+
+        wrong_hcs = bytearray(FRAME)
+        wrong_hcs[7] ^= 0xFF  # first HCS octet
+        protocol.data_received(bytes(wrong_hcs[:-1]) + FRAME)
+
+        received = [queue.get_nowait() for _ in range(queue.qsize())]
+        assert [(m.as_bytes, m.is_valid) for m in received] == [
+            (bytes(wrong_hcs[1:9]), False),
+            (FRAME[1:-1], True),
+        ]
+
     async def test_connection_lost_closes_transport_and_sets_done(self) -> None:
         protocol = SmartMeterMessageProtocol(asyncio.Queue(), hdlc_readers())
         transport = FakeTransport()
@@ -234,7 +253,7 @@ async def test_invalid_message_is_logged_at_debug_level(
         protocol.data_received(data)
 
     assert queue.empty()
-    assert "Got invalid message" in caplog.text
+    assert caplog.text.count("Got invalid message") == 1
     assert [r.getMessage() for r in caplog.records if r.levelno > logging.DEBUG] == []
 
 
