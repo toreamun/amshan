@@ -917,10 +917,6 @@ def test_kamstrup_null_data_for_missing_objects() -> None:
     assert decoded["voltage_l1"] == 230
 
 
-@pytest.mark.xfail(
-    reason="Kamstrup decoder accepts Kaifa lists (the whole message is not required)",
-    strict=True,
-)
 @pytest.mark.parametrize(
     "llc_pdu",
     [
