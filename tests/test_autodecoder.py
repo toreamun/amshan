@@ -233,11 +233,6 @@ def test_kaifa_list_is_decoded_as_kaifa_after_kamstrup_success(payload: bytes) -
     assert decoder.previous_success_decoder == "Kaifa_frame"
 
 
-@pytest.mark.xfail(
-    reason="an exception from the decoder tried first stops AutoDecoder",
-    strict=True,
-    raises=AttributeError,
-)
 def test_kaifa_obis_list_is_decoded_after_kamstrup_success() -> None:
     decoder = AutoDecoder()
     assert decoder.decode_message_payload(KAMSTRUP_LIST) is not None
@@ -259,59 +254,41 @@ def kaifa_list_3_single_phase_with_number_as_time() -> bytes:
     )
 
 
-def xfail_param(payload: bytes, raises: type[Exception], test_id: str) -> object:
-    return pytest.param(
-        payload,
-        marks=pytest.mark.xfail(
-            reason=f"{raises.__name__} from a decoder is not caught by AutoDecoder",
-            strict=True,
-            raises=raises,
-        ),
-        id=test_id,
-    )
-
-
 MALFORMED_PAYLOADS = [
-    xfail_param(
+    pytest.param(
         KAMSTRUP_HEADER
         + tests.test_kamstrup.kamstrup_body(
             "6841131BN243101040",
             frames.obis("1.1.13.7.0.255") + frames.long_unsigned(99),
         ),
-        KeyError,
-        "kamstrup-unknown-obis",
+        id="kamstrup-unknown-obis",
     ),
-    xfail_param(
+    pytest.param(
         frames.LLC
         + bytes.fromhex("0f40000000")
         + cosem_date_time(second=0xFF)
         + kaifa_list(frames.double_long_unsigned(1234)),
-        TypeError,
-        "second-not-specified",
+        id="second-not-specified",
     ),
-    xfail_param(
+    pytest.param(
         KAIFA_HEADER
         + kaifa_list(
             frames.double_long_unsigned(1234), frames.double_long_unsigned(1234)
         ),
-        IndexError,
-        "kaifa-unknown-list-length",
+        id="kaifa-unknown-list-length",
     ),
     # The form of two frames in a public capture (smartmeter-obis issue 16).
-    xfail_param(
+    pytest.param(
         HEADER_WITHOUT_TIME + kaifa_list(frames.double_long_unsigned(1234)),
-        AttributeError,
-        "kaifa-no-time-in-apdu",
+        id="kaifa-no-time-in-apdu",
     ),
-    xfail_param(
+    pytest.param(
         KAIFA_HEADER + kaifa_list_2_single_phase(current=b"\x00"),
-        TypeError,
-        "kaifa-null-data-value",
+        id="kaifa-null-data-value",
     ),
-    xfail_param(
+    pytest.param(
         kaifa_list_3_single_phase_with_number_as_time(),
-        AttributeError,
-        "kaifa-number-as-time",
+        id="kaifa-number-as-time",
     ),
 ]
 
@@ -323,11 +300,6 @@ def test_malformed_payload_does_not_raise(payload: bytes) -> None:
     assert decoded is None or isinstance(decoded, dict)
 
 
-@pytest.mark.xfail(
-    reason="OverflowError from the P1 decoder is not caught by AutoDecoder",
-    strict=True,
-    raises=OverflowError,
-)
 def test_p1_value_out_of_float_range_does_not_raise() -> None:
     assert AutoDecoder().decode_message_payload(b"1-0:1.7.0(1e999*kW)\r\n") is None
 
@@ -377,7 +349,6 @@ def _raising_decoder(exception: BaseException) -> Callable[[bytes], Any]:
     return decode
 
 
-@pytest.mark.xfail(reason="unexpected errors are not caught and logged", strict=True)
 def test_unexpected_error_is_logged_as_warning_once_then_debug(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

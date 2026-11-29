@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from datetime import datetime
 from typing import ClassVar
@@ -10,6 +11,8 @@ import construct
 
 from han import aidon, dlde, kaifa, kamstrup
 from han.common import MeterMessageBase
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class AutoDecoder:
@@ -35,6 +38,8 @@ class AutoDecoder:
     def __init__(self) -> None:
         """Initialize AutoDecoder."""
         self.__previous_success: int | None = None
+        # Unexpected errors already logged as a warning, by decoder and error type.
+        self.__reported_errors: set[tuple[str, type[Exception]]] = set()
 
     @property
     def previous_success_decoder(self) -> str | None:
@@ -90,8 +95,19 @@ class AutoDecoder:
                 )
             except (construct.ConstructError, ValueError):
                 pass
+            except (MemoryError, RecursionError):
+                raise
+            except Exception as ex:  # noqa: BLE001 - a decoder must never break the caller
+                self._log_unexpected_error(name, ex)
             else:
                 self.__previous_success = index
                 return decoded
 
         return None
+
+    def _log_unexpected_error(self, name: str, ex: Exception) -> None:
+        """Log an error that is a bug in a decoder: a warning the first time, then debug."""
+        key = (name, type(ex))
+        level = logging.DEBUG if key in self.__reported_errors else logging.WARNING
+        self.__reported_errors.add(key)
+        _LOGGER.log(level, "Unexpected error in decoder %s", name, exc_info=True)
