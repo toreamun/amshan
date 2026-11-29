@@ -14,8 +14,11 @@ time plus the deviation, so CET is -60), and the clock status. 0xFF (0xFFFF for 
 year, 0x8000 for the deviation) means "not specified" (Blue Book Ed. 13, 4.1.6.1), and
 is read as None. A date-time with year, month, day, hour, minute or second not
 specified, or with the special values for daylight saving and the last days of the
-month, describes repeated dates rather than a point in time; its datetime is None.
-A register value has a scaler, the power of ten to multiply by, and a unit (Blue Book
+month, describes repeated dates or times rather than a point in time; such a
+date-time, and one with a part out of range or a date that does not exist, has no
+datetime (None). The day of week is not checked. The datetime has no time zone when
+the deviation is not specified. In the data-notification header, null-data instead of
+the date-time is read as None. A register value has a scaler, the power of ten to multiply by, and a unit (Blue Book
 Ed. 13, 4.3.2).
 
 Not all data types are supported; see ``CommonDataTypes``.
@@ -99,7 +102,8 @@ OctedStringText = construct.FocusedSeq(
 )
 
 # COSEM date and time (Blue Book Ed. 13, 4.1.6.1): 0xFF in a one-octet part, 0xFFFF in
-# the year and -0x8000 in the deviation mean "not specified".
+# the year and 0x8000 in the deviation (read as a signed long, -0x8000) mean "not
+# specified".
 NOT_SPECIFIED = 0xFF
 YEAR_NOT_SPECIFIED = 0xFFFF
 DEVIATION_NOT_SPECIFIED = -0x8000
@@ -434,7 +438,8 @@ def _get_apdu_struct(notification_body: construct.Struct) -> construct.Struct:
         / construct.Switch(
             construct.this._datetimestartbyte,
             {
-                # Null-data instead of the time: the meter sends no time.
+                # Null-data instead of the time (the meter sends no time): the tag
+                # octet is the whole value and is read as None.
                 CommonDataTypes.null_data: _optional(construct.Byte, 0),
                 CommonDataTypes.octet_string: DateTimeField,
             },
