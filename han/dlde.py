@@ -190,23 +190,13 @@ class DataReadout(MeterMessageBase):
     def is_valid(self) -> bool:
         """Return True when valitation (checksum etc.) is successfull."""
         if not self._readout.isascii():
-            _LOGGER.debug("Non-ASCII character in readout.")
             return False
         try:
             expected_checksum = self.expected_checksum
             self._ident = self.identification_line
-        except ValueError as ex:
-            _LOGGER.debug("Invalid end or ident line: %s", ex)
+        except ValueError:
             return False
-        if expected_checksum is not None and self._calculated_crc != expected_checksum:
-            _LOGGER.debug(
-                "Expected cheksum is 0x%x, but calculated is 0x%x",
-                expected_checksum,
-                self._calculated_crc,
-            )
-            return False
-
-        return True
+        return expected_checksum is None or self._calculated_crc == expected_checksum
 
     @property
     def as_bytes(self) -> bytes:

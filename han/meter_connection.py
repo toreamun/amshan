@@ -288,8 +288,8 @@ class SmartMeterMessagePayloadProtocol(SmartMeterBaseProtocol):
                 self.queue.put_nowait(payload)
             else:
                 _LOGGER.debug("Got empty message.")
-        else:
-            _LOGGER.warning(
+        elif _LOGGER.isEnabledFor(logging.DEBUG):
+            _LOGGER.debug(
                 "Got invalid message: %s",
                 message.as_bytes.hex() if message.as_bytes else "<empty>",
             )

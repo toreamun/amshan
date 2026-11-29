@@ -308,16 +308,7 @@ class HdlcFrame(MeterMessageBase):
     @property
     def is_valid(self) -> bool:
         """Return True when valitation (checksum etc.) is successfull."""
-        if self.is_good_ffc and self.is_expected_length:
-            return True
-
-        _LOGGER.warning(
-            "Got invalid frame (is_good_ffc = %s, is_expected_length = %s): %s",
-            self.is_good_ffc,
-            self.is_expected_length,
-            self.as_bytes.hex(),
-        )
-        return False
+        return self.is_good_ffc and self.is_expected_length
 
     @property
     def as_bytes(self) -> bytes:

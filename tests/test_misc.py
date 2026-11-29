@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 from datetime import datetime
 
 import pytest
@@ -167,17 +166,6 @@ class TestObis:
 
 class TestHdlcFrameReader:
     """HDLC reader behavior not covered by test_hdlc."""
-
-    def test_invalid_frame_is_logged(self, caplog: pytest.LogCaptureFixture) -> None:
-        broken = bytearray(frames.hdlc_frame(AIDON_INFORMATION))
-        broken[-3] ^= 0xFF
-        reader = hdlc.HdlcFrameReader(use_octet_stuffing=False)
-
-        read = reader.read(bytes(broken))
-        with caplog.at_level(logging.WARNING):
-            assert not read[0].is_valid
-
-        assert "Got invalid frame" in caplog.text
 
     def test_abort_sequence_discards_frame_with_octet_stuffing(self) -> None:
         frame = frames.hdlc_frame(AIDON_INFORMATION)
