@@ -1,4 +1,22 @@
-"""Decoding support for Kamstrup meters."""
+"""
+Decoding support for Kamstrup meters.
+
+Kamstrup OMNIPOWER meters push a structure where the list version comes first without
+its OBIS code and every other value follows its OBIS code (Kamstrup 5512-2441, 2.7, 2.8
+and the examples in 3; the objects and their order are also in Kamstrup V0001). The
+message has no scaler (Kamstrup 5512-2584, 5), so the scalers are tables in this module:
+currents in 0.01 A, or in mA for CT meters, and energy in 10 Wh and 10 varh (Kamstrup
+5512-2441, 2.7 and 2.8). An object that a meter variant does not have is sent as
+null-data in its place (2.9).
+
+Another list, "DLMS push 1" (Kamstrup 5512-2584, 5.2), as seen from Danish meters, has
+more OBIS codes than the Norwegian ones; those with no field name are keyed by their
+groups C.D.E. The document gives no scalers for it: the standard (not CT) scalers are
+applied to the OBIS codes it shares with the Norwegian lists, and the other values are
+not scaled.
+
+See docs/references.md for the documents referred to.
+"""
 
 from __future__ import annotations
 
@@ -23,7 +41,9 @@ Element: construct.Struct = construct.Struct(
         cosem.DateTimeField,
         cosem.Field,
     ),
-    "_NullData" / cosem.NullData,  # trim null-data between elements
+    # Null-data in place of objects the meter variant does not have (Kamstrup 5512-2441,
+    # 2.9) is read as part of the element before it.
+    "_NullData" / cosem.NullData,
 )
 
 _LIST_VERSION_PREFIX = "Kamstrup_V"

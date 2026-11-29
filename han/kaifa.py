@@ -1,4 +1,21 @@
-"""Decoding support for Kaifa meters."""
+"""
+Decoding support for Kaifa meters.
+
+Norwegian Kaifa meters (list version KFM_001) push a structure of values without OBIS
+codes; the list document shows the OBIS codes, but in all Norwegian Kaifa data seen the
+message has only the values. A value is known only by its position, and a list only by
+its number of elements. List 1 is the active power import alone, list 2 adds the list
+version, meter ID, meter type, power, current and voltage, and list 3 adds the clock
+and the energy registers (Kaifa KFM_001, page 2). The single-phase meter has no current
+or voltage for L2 and L3 (page 3); they are left out of the message, which gives lists
+of 9 and 14 elements. The message has no scaler: currents are in mA and voltages in
+0.1 V (pages 2 and 4), see _FIELD_SCALING.
+
+Other Kaifa meters, as in Sweden, push a structure of OBIS codes and values; such a
+list is decoded by its OBIS codes, with the same _FIELD_SCALING.
+
+See docs/references.md for the documents referred to.
+"""
 
 from __future__ import annotations
 
