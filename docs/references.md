@@ -1,6 +1,6 @@
 # References
 
-Standards and specifications that the code refers to. Comments in the code use the short
+Standards, specifications and other sources that the code refers to. Comments in the code use the short
 name in the first column and a section or page number, for example `DSMR P1 4.2.2, 5.2`.
 
 Only sections we have read are referred to. For paid standards that is only the section
@@ -20,4 +20,5 @@ titles in the published table of contents; their text is not copied.
 | Aidon RJ45 HAN 1.6 A | Aidon, *RJ45 HAN Interface, Feature Description*, version 1.6 A, 13.01.2020 (AIDON_V0001 lists and the Swedish profile) | [Aidon](https://aidon.com/wp-content/uploads/2023/06/AIDONFD_RJ45_HAN_Interface_EN.pdf) | Free |
 | Kaifa KFM_001 | Kaifa, *Norwegian HAN specification, OBIS codes*, list KFM_001, 09.11.2018 | [NEK](https://www.nek.no/wp-content/uploads/2018/11/Kaifa-KFM_001.pdf) | Free |
 | Kamstrup V0001 | Kamstrup, *Norwegian HAN specification, OBIS codes*, list Kamstrup_V0001, 03.05.2016 | [NEK](https://www.nek.no/wp-content/uploads/2018/11/Kamstrup_V0001-181022.pdf) | Free |
-| Kamstrup 5512-2584 | Kamstrup 5512-2584 EN C1 12-2021, *Interface specification OMNIPOWER HAN* (push lists: HAN-NVE, DLMS push 1 and HAN P1) | [Kamstrup](https://kamstrup-delivery.sitecorecontenthub.cloud/api/public/content/63407-downloadOriginal) | Free |
+| Kamstrup 5512-2584 | Kamstrup 5512-2584 EN C1 12-2021, *Interface specification OMNIPOWER HAN* (push lists: HAN-NVE, DLMS push 1 and HAN P1, and encryption, 6) | [Kamstrup](https://kamstrup-delivery.sitecorecontenthub.cloud/api/public/content/63407-downloadOriginal) | Free |
+| Gurux DLMS | Gurux.DLMS.Python, `gurux_dlms/enums/Command.py` at commit 90f9a96 (`GENERAL_GLO_CIPHERING = 0xDB`). Source code, not a standard: used only for the tag value of general-glo-ciphering, which the free excerpts do not give | [GitHub](https://github.com/Gurux/Gurux.DLMS.Python/blob/90f9a96198f564b04686ad4d7835ab41abdb206d/Gurux.DLMS.python/gurux_dlms/enums/Command.py#L253) | Free (GPL-2.0) |
