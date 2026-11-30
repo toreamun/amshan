@@ -950,14 +950,12 @@ def test_value_with_power_unit_that_is_not_a_number_is_rejected(value: str) -> N
         _decoded_line(f"1-0:1.7.0({value})")
 
 
-@pytest.mark.xfail(strict=True, reason="decimal.Overflow is not caught")
 @pytest.mark.parametrize("value", ["1e999999*kW", "1e1000000*W", "-1e999999*kWh"])
 def test_number_beyond_the_decimal_range_is_rejected(value: str) -> None:
     with pytest.raises(ValueError, match="Not a number"):
         _decoded_line(f"1-0:1.7.0({value})")
 
 
-@pytest.mark.xfail(strict=True, reason="voltage and current take nan and inf")
 @pytest.mark.parametrize("value", ["nan*V", "inf*A", "1e999*var", "-inf*varh"])
 def test_voltage_current_or_var_that_is_not_a_finite_number_is_rejected(
     value: str,
