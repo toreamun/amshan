@@ -156,8 +156,11 @@ def normalize_parsed_frame(
     """Convert data from meters construct structure to a dictionary with common key names."""
     dictionary = _normalize_parsed_items(frame.information.notification_body.list_items)
     header_time = frame.information.DateTime
-    if header_time is not None and header_time.datetime is not None:
-        dictionary[obis_map.FIELD_METER_DATETIME] = header_time.datetime
+    if (
+        header_time is not None
+        and (time := cosem.date_time_value(header_time)) is not None
+    ):
+        dictionary[obis_map.FIELD_METER_DATETIME] = time
     return dictionary
 
 

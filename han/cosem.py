@@ -8,17 +8,21 @@ LLC quality 0x00 (Green Book Ed. 9, 8.3.2). The decoders read these three octets
 do not check them.
 
 Each value starts with a tag giving its data type (Blue Book Ed. 13, 4.1.5, table 2).
+
 A date-time is twelve octets: year, month, day of month, day of week, hour, minute,
-second, hundredths, the deviation in minutes from local time to UTC (UTC is local
-time plus the deviation, so CET is -60), and the clock status. 0xFF (0xFFFF for the
-year, 0x8000 for the deviation) means "not specified" (Blue Book Ed. 13, 4.1.6.1), and
-is read as None. A date-time with year, month, day, hour, minute or second not
-specified, or with the special values for daylight saving and the last days of the
-month, describes repeated dates or times rather than a point in time; such a
-date-time, and one with a part out of range or a date that does not exist, has no
-datetime (None). The day of week is not checked. The datetime has no time zone when
-the deviation is not specified. In the data-notification header, null-data instead of
-the date-time is read as None. A register value has a scaler, the power of ten to multiply by, and a unit (Blue Book
+second, hundredths, the deviation in minutes from local time to UTC, and the clock
+status (Blue Book Ed. 13, 4.1.6.1). The deviation is read so that UTC is local time
+plus the deviation: CET is -60, as meters that send a deviation do in winter. 0xFF
+(0xFFFF for the year, 0x8000 for the deviation) means "not specified" and is read as
+None. A date-time has no datetime (None) when year, month, day, hour, minute or second
+is not specified or a special value for daylight saving and the last days of the month
+(repeated dates or times, not a point in time), when a part is out of range, when the
+date does not exist, or when the clock status says the value is invalid (bit 0); a
+doubtful value (bit 1) keeps its time. The day of week is not checked. The datetime
+has no time zone when the deviation is not specified. In the data-notification header,
+null-data instead of the date-time is read as None.
+
+A register value has a scaler, the power of ten to multiply by, and a unit (Blue Book
 Ed. 13, 4.3.2).
 
 Not all data types are supported; see ``CommonDataTypes``.
@@ -147,10 +151,12 @@ def _allowed(value: int | None, low: int, high: int, *special: int) -> bool:
 def _in_range(ctx: construct.Container) -> bool:
     """Return whether the parts of a date-time are in the ranges of 4.1.6.1.
 
-    The day of week is not checked: it is not needed for the time.
+    The day of week is not checked: it is not needed for the time. The year, "0…big" in
+    4.1.6.1, is limited to the years Python can hold.
     """
     return (
-        _allowed(ctx.month, 1, 12, *_SPECIAL_MONTHS_AND_DAYS)
+        _allowed(ctx.year, datetime.MINYEAR, datetime.MAXYEAR)
+        and _allowed(ctx.month, 1, 12, *_SPECIAL_MONTHS_AND_DAYS)
         and _allowed(ctx.day_of_month, 1, 31, *_SPECIAL_MONTHS_AND_DAYS)
         and _allowed(ctx.hour, 0, 23)
         and _allowed(ctx.minute, 0, 59)
@@ -258,21 +264,19 @@ DateTime = construct.Struct(
     "datetime" / construct.Computed(_to_datetime),
 )
 
-# A date-time in an octet-string read by Field, where it must be told from text: with a
-# part out of range, or a year Python cannot hold, the octet-string is tried as text,
-# which fails when it is not ASCII.
+# A date-time in an octet-string read by Field, where it must be told from text: one with
+# all parts in range is a date-time; otherwise the octet-string is tried as text, and
+# when it is not ASCII, as a date-time that is not a point in time. Printable text is
+# never taken as a date-time, as its month octet is never 1 to 12 or 0xFD to 0xFF.
 _DateTimeOrText = construct.Select(
-    construct.ExprValidator(
-        DateTime,
-        lambda obj, _ctx: (
-            _in_range(obj)
-            and (obj.year is None or datetime.MINYEAR <= obj.year <= datetime.MAXYEAR)
-        ),
-    ),
+    construct.ExprValidator(DateTime, lambda obj, _ctx: _in_range(obj)),
     OctedStringText,
+    DateTime,
 )
 
 
+# Null-data octets in place of objects a Kamstrup meter does not have (Kamstrup
+# 5512-2441, 2.9), read greedily after each element.
 NullData: construct.Struct = construct.Struct(
     "_null_peek" / construct.Peek(CommonDataTypes),
     "value"
@@ -288,8 +292,9 @@ NullData: construct.Struct = construct.Struct(
 def date_time_value(value: Any) -> datetime.datetime | None:
     """Return the time of a COSEM date-time value, or None when it is not a point in time.
 
-    Raise ValueError when the value is not a date-time at all, such as a number in the
-    place of the meter time.
+    A doubtful time (clock status bit 1) is returned. It, and a date-time that is not a
+    point in time, are logged at debug level with the reason. Raise ValueError when the
+    value is not a date-time at all, such as a number in the place of the meter time.
     """
     if not isinstance(value, construct.Container) or "datetime" not in value:
         msg = f"Not a COSEM date-time: {value!r}"
@@ -298,11 +303,27 @@ def date_time_value(value: Any) -> datetime.datetime | None:
     if time is None or (value.clock_status and value.clock_status.doubtful_value):
         _LOGGER.debug(
             "Date-time %s: %s, clock status %s",
-            "is not a point in time and is left out" if time is None else "is doubtful",
+            _why_left_out(value) if time is None else "is doubtful",
             tuple(value[part] for part in _DATE_TIME_PARTS),
             value.clock_status_byte,
         )
     return time
+
+
+def _why_left_out(value: construct.Container) -> str:
+    """Return why a date-time has no point in time, for the debug log."""
+    if value.clock_status is not None and value.clock_status.invalid_value:
+        reason = "clock status says invalid"
+    elif not _in_range(value):
+        reason = "a part is out of range"
+    elif any(value[part] is None for part in _DATE_TIME_PARTS[:6]) or (
+        value.month in _SPECIAL_MONTHS_AND_DAYS
+        or value.day_of_month in _SPECIAL_MONTHS_AND_DAYS
+    ):
+        reason = "is a pattern (a part not specified or a special value)"
+    else:
+        reason = "the date does not exist"
+    return f"left out, {reason}"
 
 
 # field types

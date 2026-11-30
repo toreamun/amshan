@@ -164,15 +164,18 @@ def _add_meter_time(
 
 
 def _value_of(element_name: str, value: Any) -> str | int | float:
-    """Return a value of a Kaifa list without OBIS codes, scaled when it is a number.
+    """Return a value of a Kaifa list, scaled when the field has a scaler.
 
-    Only the clock may hold a date-time; one in another place means the list is not
-    the one its length says.
+    Only the clock may hold a date-time, and a field with a scaler must be a number; else
+    the list is not the one its length or OBIS codes say.
     """
     if hasattr(value, "datetime"):
         msg = f"Kaifa list has a date-time as {element_name}"
         raise ValueError(msg)
     scale = _FIELD_SCALING.get(element_name)
+    if scale and not isinstance(value, int):
+        msg = f"Kaifa list has {value!r} as {element_name}, not a number"
+        raise ValueError(msg)
     result: str | int | float = (
         round(value * (10**scale), abs(scale)) if scale else value
     )
@@ -189,7 +192,8 @@ def _normalize_parsed_value_elements(
     if hasattr(parsed, "information"):
         notification_body = parsed.information.notification_body
         header_time = parsed.information.DateTime
-        _add_meter_time(dictionary, header_time and header_time.datetime)
+        if header_time is not None:
+            _add_meter_time(dictionary, cosem.date_time_value(header_time))
     else:
         notification_body = parsed
 
@@ -253,12 +257,7 @@ def _normalize_parsed_obis_elements(
             if (time := cosem.date_time_value(measure.value)) is not None:
                 dictionary[element_name] = time
         else:
-            scale = _FIELD_SCALING.get(element_name)
-            if scale:
-                scaled_value = round(measure.value * (10**scale), abs(scale))
-                dictionary[element_name] = scaled_value
-            else:
-                dictionary[element_name] = measure.value
+            dictionary[element_name] = _value_of(element_name, measure.value)
 
     # A list version is not required in a list with OBIS codes; if there is one, it
     # must start with KFM_.
