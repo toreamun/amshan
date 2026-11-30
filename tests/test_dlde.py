@@ -1041,14 +1041,12 @@ def test_unit_with_a_space_is_read() -> None:
     assert _decoded_line("1-0:1.7.0(1.5* kW)")["active_power_import"] == 1500
 
 
-@pytest.mark.xfail(strict=True, reason="the scaling uses the current decimal context")
 def test_scaling_does_not_depend_on_the_decimal_context() -> None:
     with decimal.localcontext() as context:
         context.prec = 3
         assert _decoded_line("1-0:1.7.0(0001.023*kW)")["active_power_import"] == 1023
 
 
-@pytest.mark.xfail(strict=True, reason="the scaling uses the current decimal context")
 def test_value_with_many_digits_just_off_a_whole_number_is_a_float() -> None:
     decoded = _decoded_line("1-0:1.7.0(0.99999999999999999999999999999*kW)")
 
