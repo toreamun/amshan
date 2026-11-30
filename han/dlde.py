@@ -16,11 +16,12 @@ format, so the reader and decoder are lenient: a readout without CRC is accepted
 and data lines without address or value are skipped.
 
 A value with a known unit is decoded as a number in W, Wh, VA, VAh, var, varh, V or A:
-a value in kW, kWh, kVA, kVAh, kvar or kvarh is multiplied by 1000 exactly. Power and
-energy in watts and volt-amperes are integers when whole, else floats; voltage,
-current, var and varh are floats. A value without a known unit is kept as text.
-Content with no value that can be decoded is rejected, but a whole readout then gives
-the manufacturer and type from its identification line.
+a value in kW, kWh, kVA, kVAh, kvar or kvarh is multiplied by 1000 exactly. A value in
+W, Wh, VA, VAh or a kilo unit is an integer when whole, else a float (so 0.012 kvar is
+the integer 12); a value in V, A, var or varh is always a float. A value with such a
+unit that is not a finite number rejects the readout. A value without a known unit is
+kept as text. Content with no value that can be decoded is rejected, but a whole
+readout then gives the manufacturer and type from its identification line.
 
 See docs/references.md for the documents referred to.
 """
@@ -31,7 +32,7 @@ import logging
 import math
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from re import Pattern
 from re import compile as regex_compile
 from typing import cast
@@ -437,7 +438,7 @@ def _decode_parsed(
             value: str | int | float | datetime | None = None
             unit = item.values[0].unit.lower() if item.values[0].unit else None
             if unit in ("v", "a", "var", "varh"):
-                value = float(item.values[0].value)
+                value = _finite_float(item.values[0].value)
             elif factor := _FACTOR_TO_BASE_UNIT.get(unit or ""):
                 value = _scaled(item.values[0].value, factor)
             elif obis.to_group_cdr_str() == "1.0.0":
@@ -457,12 +458,20 @@ def _scaled(text: str, factor: int) -> int | float:
     """
     try:
         value = Decimal(text) * factor
-    except InvalidOperation as ex:
+    except ArithmeticError as ex:  # not a number, or beyond the Decimal range
         raise ValueError(f"Not a number: {text!r}") from ex
     as_float = float(value)
     if not math.isfinite(as_float):
         raise ValueError(f"Not a number in range: {text!r}")
     return int(value) if value == value.to_integral_value() else as_float
+
+
+def _finite_float(text: str) -> float:
+    """Return a number in the readout as a float, rejecting nan and infinity."""
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError(f"Not a number in range: {text!r}")
+    return value
 
 
 def decode_p1_readout_content(
