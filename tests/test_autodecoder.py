@@ -20,6 +20,7 @@ from han import aidon, autodecoder, kaifa, kamstrup
 from han.autodecoder import AutoDecoder
 from han.common import DlmsMessage
 from han.dlde import DataReadout
+from han.hdlc import HdlcFrameReader
 from tests import frames
 
 # Known payloads and the decoder that should decode each.
@@ -808,7 +809,11 @@ def test_message_not_decoded_keeps_the_state(monkeypatch: pytest.MonkeyPatch) ->
 
 
 def _messages(caplog: pytest.LogCaptureFixture, level: int) -> list[str]:
-    return [r.getMessage() for r in caplog.records if r.levelno == level]
+    return [
+        r.getMessage()
+        for r in caplog.records
+        if r.levelno == level and r.name == "han.autodecoder"
+    ]
 
 
 def _warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
@@ -1503,3 +1508,123 @@ def test_each_autodecoder_counts_on_its_own(caplog: pytest.LogCaptureFixture) ->
             first.decode_message_payload(NOT_DECODED)
 
     assert len(_warnings(caplog)) == 1
+
+
+def test_encrypted_message_is_not_given_to_the_decoders(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    given: list[bytes] = []
+
+    def decode(payload: bytes) -> dict[str, Any]:
+        given.append(payload)
+        return {"decoded": True}
+
+    decoder = _use_decoders(monkeypatch, ("Any_frame", decode))
+    with caplog.at_level(logging.DEBUG, logger="han.autodecoder"):
+        for llc in (b"", b"\xe6\xe6\x00", b"\xe6\xe7\x00"):
+            payload = llc + frames.general_glo_ciphering()
+            assert decoder.decode_message_payload(payload) is None
+
+    assert given == []
+    assert not any("No decoder accepted" in r.getMessage() for r in caplog.records)
+
+
+def test_encrypted_message_keeps_the_state(monkeypatch: pytest.MonkeyPatch) -> None:
+    # B first, so that only the known family A can make A decode the ambiguous "ab".
+    decoder = _use_decoders(
+        monkeypatch,
+        _fake_decoder("B_frame", {b"ab"}),
+        _fake_decoder("A_frame", {b"a", b"ab"}),
+    )
+
+    assert decoder.decode_message_payload(b"a") == {"decoder": "A_frame"}
+    assert decoder.decode_message_payload(frames.general_glo_ciphering()) is None
+    assert decoder.previous_success_decoder == "A_frame"
+    assert decoder.decode_message_payload(b"ab") == {"decoder": "A_frame"}
+
+
+def test_encrypted_hdlc_frame_is_recognised(caplog: pytest.LogCaptureFixture) -> None:
+    (frame,) = HdlcFrameReader(False).read(
+        frames.hdlc_frame(frames.LLC + frames.general_glo_ciphering())
+    )
+
+    with caplog.at_level(logging.DEBUG, logger="han.autodecoder"):
+        assert AutoDecoder().decode_message(frame) is None
+
+    (info,) = _messages(caplog, logging.INFO)
+    assert "encrypted" in info
+
+
+def test_each_autodecoder_logs_encrypted_messages_on_its_own(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.DEBUG, logger="han.autodecoder"):
+        for decoder in (AutoDecoder(), AutoDecoder()):
+            decoder.decode_message_payload(frames.general_glo_ciphering())
+
+    assert len(_messages(caplog, logging.INFO)) == 2
+
+
+def test_ambiguous_message_counts_as_decoded(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    decoder = _use_decoders(
+        monkeypatch,
+        _fake_decoder("A_frame", {b"ab"}),
+        _fake_decoder("B_frame", {b"ab"}),
+    )
+    with caplog.at_level(logging.DEBUG, logger="han.autodecoder"):
+        for _ in range(9):
+            decoder.decode_message_payload(NOT_DECODED)
+        assert decoder.decode_message_payload(b"ab")
+        for _ in range(9):
+            decoder.decode_message_payload(NOT_DECODED)
+
+    assert not any("in a row" in w for w in _warnings(caplog))
+
+
+def test_info_when_decoded_again_after_exactly_ten(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    decoder = AutoDecoder()
+    with caplog.at_level(logging.DEBUG, logger="han.autodecoder"):
+        for _ in range(10):
+            decoder.decode_message_payload(NOT_DECODED)
+        assert decoder.decode_message_payload(KAMSTRUP_LIST)
+
+    (again,) = _messages(caplog, logging.INFO)
+    assert "after 10 " in again
+
+
+def test_unexpected_errors_in_the_decoders_count_as_not_decoded(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    decoder = _use_decoders(
+        monkeypatch, ("Broken_frame", _raising_decoder(AttributeError("bug")))
+    )
+    with caplog.at_level(logging.DEBUG, logger="han.autodecoder"):
+        for _ in range(10):
+            decoder.decode_message_payload(b"x")
+
+    assert any("10 messages in a row" in w for w in _warnings(caplog))
+
+
+@pytest.mark.xfail(strict=True, reason="the warning tells only about the last message")
+@pytest.mark.parametrize(
+    ("first", "last", "encrypted"),
+    [
+        pytest.param(frames.general_glo_ciphering(), NOT_DECODED, 9, id="last not"),
+        pytest.param(NOT_DECODED, frames.general_glo_ciphering(), 1, id="last"),
+    ],
+)
+def test_warning_tells_how_many_in_the_run_were_encrypted(
+    first: bytes, last: bytes, encrypted: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    decoder = AutoDecoder()
+    with caplog.at_level(logging.DEBUG, logger="han.autodecoder"):
+        for _ in range(9):
+            decoder.decode_message_payload(first)
+        decoder.decode_message_payload(last)
+
+    (warning,) = _warnings(caplog)
+    assert f"{encrypted} of them encrypted" in warning
