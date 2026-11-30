@@ -48,10 +48,11 @@ class AutoDecoder:
 
     An encrypted message (a general-glo-ciphering APDU, with or without the LLC header;
     han reads no such APDU, even one that is only authenticated) is not decoded: this is
-    logged at info level the first time, then at debug level. After 10 messages in a row
-    that could not be decoded (encrypted, empty, unreadable or accepted by no decoder),
-    a warning is logged, once for each such run; when a message is decoded again after
-    the warning, this is logged at info level and the count starts over.
+    logged at info level the first time in each AutoDecoder, then at debug level. After
+    10 messages in a row that could not be decoded (encrypted, empty, unreadable or
+    accepted by no decoder), a warning is logged, once for each such run, saying how
+    many of them were encrypted, if any; when a message is decoded again after the
+    warning, this is logged at info level and the count starts over.
     """
 
     # The family of a decoder (the manufacturer, or the format for P1) is the part of
@@ -78,8 +79,10 @@ class AutoDecoder:
         # and error type, an error reading the payload by message class, a set of
         # decoders that accepted the same message, or that a message was encrypted).
         self.__logged_once: set[tuple[object, ...]] = set()
-        # Messages in a row that could not be decoded.
+        # Messages in a row that could not be decoded, and how many of them were
+        # encrypted.
         self.__not_decoded_in_a_row = 0
+        self.__encrypted_in_a_row = 0
 
     @property
     def previous_success_decoder(self) -> str | None:
@@ -207,17 +210,20 @@ class AutoDecoder:
                 self.__not_decoded_in_a_row,
             )
         self.__not_decoded_in_a_row = 0
+        self.__encrypted_in_a_row = 0
 
     def _not_decoded(self, *, encrypted: bool = False) -> None:
         """Count a message that could not be decoded, and warn when there are enough in a row."""
         self.__not_decoded_in_a_row += 1
+        self.__encrypted_in_a_row += encrypted
         if self.__not_decoded_in_a_row == _NOT_DECODED_IN_A_ROW_TO_WARN:
             _LOGGER.warning(
-                "%d messages in a row could not be decoded; %s",
+                "%d messages in a row could not be decoded%s; debug logging for "
+                "han.autodecoder shows why",
                 self.__not_decoded_in_a_row,
-                "the last was encrypted, which han does not read"
-                if encrypted
-                else "debug logging for han.autodecoder shows why",
+                f", {self.__encrypted_in_a_row} of them encrypted, which han does not read"
+                if self.__encrypted_in_a_row
+                else "",
             )
 
     def _log_first_time(
