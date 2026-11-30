@@ -1,5 +1,6 @@
 """Test dllde."""
 
+import decimal
 import logging
 import subprocess
 import sys
@@ -872,10 +873,13 @@ def test_every_kilowatt_up_to_ten_with_three_decimals_is_whole_watts() -> None:
     wrong = [
         watts
         for watts in range(10_000)
-        if dlde.decode_p1_readout_content(
-            f"1-0:1.7.0({watts // 1000:02d}.{watts % 1000:03d}*kW)\r\n".encode()
-        )["active_power_import"]
+        if (
+            value := dlde.decode_p1_readout_content(
+                f"1-0:1.7.0({watts // 1000:02d}.{watts % 1000:03d}*kW)\r\n".encode()
+            )["active_power_import"]
+        )
         != watts
+        or type(value) is not int
     ]
 
     assert wrong == []
@@ -1018,7 +1022,9 @@ def test_readout_with_one_value_among_lines_without_values_is_decoded() -> None:
     }
 
 
-@pytest.mark.xfail(strict=True, reason="one unreadable value rejects the readout")
+@pytest.mark.xfail(
+    raises=ValueError, strict=True, reason="one unreadable value rejects the readout"
+)
 @pytest.mark.parametrize("value", ["*W", "abc*kW", "nan*VA"])
 def test_unreadable_value_does_not_reject_the_other_values(value: str) -> None:
     decoded = dlde.decode_p1_readout_content(
@@ -1028,6 +1034,22 @@ def test_unreadable_value_does_not_reject_the_other_values(value: str) -> None:
     assert decoded["active_power_import"] == 1000
 
 
-@pytest.mark.xfail(strict=True, reason="a unit with a space is kept as text")
+@pytest.mark.xfail(
+    raises=AssertionError, strict=True, reason="a unit with a space is kept as text"
+)
 def test_unit_with_a_space_is_read() -> None:
     assert _decoded_line("1-0:1.7.0(1.5* kW)")["active_power_import"] == 1500
+
+
+@pytest.mark.xfail(strict=True, reason="the scaling uses the current decimal context")
+def test_scaling_does_not_depend_on_the_decimal_context() -> None:
+    with decimal.localcontext() as context:
+        context.prec = 3
+        assert _decoded_line("1-0:1.7.0(0001.023*kW)")["active_power_import"] == 1023
+
+
+@pytest.mark.xfail(strict=True, reason="the scaling uses the current decimal context")
+def test_value_with_many_digits_just_off_a_whole_number_is_a_float() -> None:
+    decoded = _decoded_line("1-0:1.7.0(0.99999999999999999999999999999*kW)")
+
+    assert type(decoded["active_power_import"]) is float
