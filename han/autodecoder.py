@@ -19,8 +19,8 @@ class AutoDecoder:
     """
     Use this class to easily decode any supported meter message formats into a common dictionary format.
 
-    Every decoder is tried on each message that is not empty. When exactly one decodes it, that result
-    is used. When more than one does, the result from the decoder of the same family
+    Every decoder is tried on each message (``decode_message`` skips an empty one).
+    When exactly one decodes it, that result is used. When more than one does, the result from the decoder of the same family
     as the last unambiguous message is used; if there is no such message yet, or none
     of the accepting decoders is of that family, the first accepting decoder in
     ``payload_decoder_functions`` is used. This is logged: a warning the first time
@@ -35,9 +35,10 @@ class AutoDecoder:
     Errors inside ``construct.Select`` and ``construct.GreedyRange`` are caught by
     construct itself and end up as rejections.
 
-    ``decode_message`` logs an empty message at debug level. A payload that cannot be
-    read because of invalid data is logged at debug level; any other error reading it
-    is logged with its traceback, a warning the first time for each message class.
+    ``decode_message`` logs an empty message at debug level. An error reading the
+    payload of a message is logged with its traceback, a warning the first time for each
+    message class, then at debug level; ``MemoryError`` and ``RecursionError`` are
+    raised.
     """
 
     # The family of a decoder (the manufacturer, or the format for P1) is the part of
@@ -58,7 +59,7 @@ class AutoDecoder:
     def __init__(self) -> None:
         """Initialize AutoDecoder."""
         self.__previous_success: str | None = None
-        # Manufacturer of the last message only one decoder could decode.
+        # Family of the last message only one decoder could decode.
         self.__known_family: str | None = None
         # What has already been logged as a warning (an unexpected error by decoder and
         # error type, an error reading the payload by message class, or a set of
@@ -98,11 +99,6 @@ class AutoDecoder:
             payload = message.payload
         except (MemoryError, RecursionError):
             raise
-        except (construct.ConstructError, ValueError) as ex:
-            _LOGGER.debug(
-                "Payload of %s cannot be read: %s", type(message).__name__, ex
-            )
-            return None
         except Exception:  # noqa: BLE001 - an error in a message class must not stop the caller
             self._warn_first_time(
                 ("payload", type(message)),

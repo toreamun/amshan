@@ -1055,11 +1055,6 @@ def test_message_with_time_out_of_range_is_decoded_without_it(
     ids=["minute-60", "deviation-721", "year-0", "year-10000"],
 )
 @pytest.mark.parametrize("obis_list", [False, True], ids=["value-list", "obis-list"])
-@pytest.mark.xfail(
-    raises=construct.ConstructError,
-    reason="a Kaifa clock out of range rejects the message",
-    strict=True,
-)
 def test_kaifa_clock_out_of_range_is_left_out(clock: bytes, obis_list: bool) -> None:
     if obis_list:
         message = frames.data_notification(
@@ -1098,11 +1093,6 @@ def test_kaifa_clock_out_of_range_is_left_out(clock: bytes, obis_list: bool) -> 
             id="kamstrup-out-of-range",
         ),
     ],
-)
-@pytest.mark.xfail(
-    raises=ValueError,
-    reason="a time in the header that is left out is not logged",
-    strict=True,
 )
 def test_time_in_the_header_that_is_left_out_is_logged(
     caplog: pytest.LogCaptureFixture,
@@ -1302,11 +1292,6 @@ def test_kaifa_date_time_in_a_place_of_list_3_after_the_clock_is_rejected(
     ],
     ids=["current-l1-text", "voltage-l1-twelve-characters"],
 )
-@pytest.mark.xfail(
-    raises=TypeError,
-    reason="text in a scaled Kaifa place fails the scaling",
-    strict=True,
-)
 def test_kaifa_text_in_a_scaled_place_is_rejected(place: int, value: bytes) -> None:
     values = [
         *KAIFA_LIST_START,
@@ -1327,11 +1312,6 @@ def test_kaifa_list_1_with_null_data_is_rejected() -> None:
     "error",
     [ValueError("broken"), construct.ConstructError("broken")],
     ids=["value-error", "construct-error"],
-)
-@pytest.mark.xfail(
-    raises=AssertionError,
-    reason="ValueError and construct errors reading the payload are logged at debug level",
-    strict=True,
 )
 def test_error_reading_the_payload_is_a_warning_whatever_its_type(
     caplog: pytest.LogCaptureFixture, error: Exception

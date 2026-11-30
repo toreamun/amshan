@@ -219,10 +219,13 @@ def test_date_time_out_of_range_has_no_datetime(encoded: bytes) -> None:
 
 
 @pytest.mark.parametrize("encoded", OUT_OF_RANGE)
-def test_field_does_not_read_a_date_time_out_of_range(encoded: bytes) -> None:
-    # Field must tell a date-time from text, so it does not take one out of range.
-    with pytest.raises(construct.ConstructError):
-        cosem.Field.parse(b"\x09" + encoded)
+def test_field_reads_a_date_time_out_of_range_without_point_in_time(
+    encoded: bytes,
+) -> None:
+    # Not ASCII, so not text: read as a date-time that is not a point in time.
+    value = cosem.Field.parse(b"\x09" + encoded)
+
+    assert value.datetime is None
 
 
 @pytest.mark.parametrize(
@@ -331,11 +334,6 @@ def test_date_time_value_rejects_what_is_not_a_date_time(value: object) -> None:
     [(0x01, "clock status says invalid")],
     ids=["invalid"],
 )
-@pytest.mark.xfail(
-    raises=AssertionError,
-    reason="the reason a meter time is left out is not logged",
-    strict=True,
-)
 def test_date_time_value_logs_why_at_debug_level(
     caplog: pytest.LogCaptureFixture, clock_status: int, message: str
 ) -> None:
@@ -387,11 +385,6 @@ def test_field_reads_octet_string_with_impossible_year_as_text() -> None:
         pytest.param(frames.date_time(year=0), id="year-0"),
         pytest.param(frames.date_time(year=10000), id="year-10000"),
     ],
-)
-@pytest.mark.xfail(
-    raises=construct.ConstructError,
-    reason="Field rejects a date-time out of range that is not text",
-    strict=True,
 )
 def test_field_reads_date_time_that_is_not_text_without_point_in_time(
     encoded: bytes,
