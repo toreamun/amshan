@@ -807,8 +807,12 @@ def test_message_not_decoded_keeps_the_state(monkeypatch: pytest.MonkeyPatch) ->
     assert decoder.decode_message_payload(b"ab") == {"decoder": "A_frame"}
 
 
+def _messages(caplog: pytest.LogCaptureFixture, level: int) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.levelno == level]
+
+
 def _warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
-    return [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    return _messages(caplog, logging.WARNING)
 
 
 def test_unexpected_error_is_logged_with_traceback_per_decoder_and_type(
@@ -1390,3 +1394,118 @@ def test_kaifa_header_with_invalid_clock_gives_no_meter_time() -> None:
 
     assert decoded["active_power_import"] == 1234
     assert "meter_datetime" not in decoded
+
+
+ENCRYPTED_PAYLOADS = [
+    pytest.param(frames.LLC + frames.general_glo_ciphering(), id="LLC E6 E7 00"),
+    pytest.param(b"\xe6\xe6\x00" + frames.general_glo_ciphering(), id="LLC E6 E6 00"),
+    pytest.param(frames.general_glo_ciphering(), id="APDU without LLC"),
+]
+NOT_DECODED = b"\x01\x02\x03"
+
+
+@pytest.mark.xfail(strict=True, reason="encrypted content is not told apart")
+@pytest.mark.parametrize("payload", ENCRYPTED_PAYLOADS)
+def test_encrypted_message_is_logged_as_info_once_then_debug(
+    payload: bytes, caplog: pytest.LogCaptureFixture
+) -> None:
+    decoder = AutoDecoder()
+    with caplog.at_level(logging.DEBUG, logger="han.autodecoder"):
+        assert decoder.decode_message_payload(payload) is None
+        assert decoder.decode_message_payload(payload) is None
+
+    encrypted = [r.levelno for r in caplog.records if "encrypted" in r.getMessage()]
+    assert encrypted == [logging.INFO, logging.DEBUG]
+    assert decoder.previous_success_decoder is None
+
+
+@pytest.mark.xfail(strict=True, reason="no warning when messages are not decoded")
+def test_warning_after_ten_messages_in_a_row_not_decoded(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    decoder = AutoDecoder()
+    with caplog.at_level(logging.DEBUG, logger="han.autodecoder"):
+        for _ in range(9):
+            decoder.decode_message_payload(NOT_DECODED)
+        assert _warnings(caplog) == []
+        decoder.decode_message_payload(NOT_DECODED)
+        (warning,) = _warnings(caplog)
+        for _ in range(20):
+            decoder.decode_message_payload(NOT_DECODED)
+
+    assert "10 messages in a row" in warning
+    assert len(_warnings(caplog)) == 1
+
+
+def test_no_warning_when_a_message_is_decoded_within_ten(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    decoder = AutoDecoder()
+    with caplog.at_level(logging.DEBUG, logger="han.autodecoder"):
+        for _ in range(3):
+            for _ in range(9):
+                decoder.decode_message_payload(NOT_DECODED)
+            assert decoder.decode_message_payload(KAMSTRUP_LIST)
+
+    assert _warnings(caplog) == []
+    assert _messages(caplog, logging.INFO) == []
+
+
+@pytest.mark.xfail(strict=True, reason="no warning when messages are not decoded")
+def test_info_when_messages_are_decoded_again_after_the_warning(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    decoder = AutoDecoder()
+    with caplog.at_level(logging.DEBUG, logger="han.autodecoder"):
+        for _ in range(12):
+            decoder.decode_message_payload(NOT_DECODED)
+        assert decoder.decode_message_payload(KAMSTRUP_LIST)
+        assert decoder.decode_message_payload(KAMSTRUP_LIST)
+        for _ in range(10):
+            decoder.decode_message_payload(NOT_DECODED)
+
+    (again,) = [m for m in _messages(caplog, logging.INFO) if "again" in m]
+    assert "12" in again
+    assert len(_warnings(caplog)) == 2
+
+
+@pytest.mark.xfail(strict=True, reason="no warning when messages are not decoded")
+@pytest.mark.parametrize("payload", ENCRYPTED_PAYLOADS)
+def test_warning_says_the_messages_are_encrypted(
+    payload: bytes, caplog: pytest.LogCaptureFixture
+) -> None:
+    decoder = AutoDecoder()
+    with caplog.at_level(logging.DEBUG, logger="han.autodecoder"):
+        for _ in range(10):
+            decoder.decode_message_payload(payload)
+
+    (warning,) = _warnings(caplog)
+    assert "encrypted" in warning
+
+
+@pytest.mark.xfail(strict=True, reason="no warning when messages are not decoded")
+def test_empty_messages_and_unreadable_payloads_count_as_not_decoded(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    decoder = AutoDecoder()
+    with caplog.at_level(logging.DEBUG, logger="han.autodecoder"):
+        for _ in range(5):
+            decoder.decode_message(DlmsMessage(b""))
+        for _ in range(5):
+            decoder.decode_message(_MessageRaising(b"x", KeyError("x")))
+
+    assert any("10 messages in a row" in w for w in _warnings(caplog))
+
+
+@pytest.mark.xfail(strict=True, reason="no warning when messages are not decoded")
+def test_each_autodecoder_counts_on_its_own(caplog: pytest.LogCaptureFixture) -> None:
+    first, second = AutoDecoder(), AutoDecoder()
+    with caplog.at_level(logging.DEBUG, logger="han.autodecoder"):
+        for _ in range(5):
+            first.decode_message_payload(NOT_DECODED)
+            second.decode_message_payload(NOT_DECODED)
+        assert _warnings(caplog) == []
+        for _ in range(5):
+            first.decode_message_payload(NOT_DECODED)
+
+    assert len(_warnings(caplog)) == 1
