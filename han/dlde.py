@@ -15,6 +15,11 @@ documents its exceptions: for example the transfer speed does not conform to mod
 format, so the reader and decoder are lenient: a readout without CRC is accepted,
 and data lines without address or value are skipped.
 
+A value with a known unit is decoded as a number in W, Wh, VA, VAh, var, varh, V or A:
+a value in kW, kWh, kVA, kVAh, kvar or kvarh is multiplied by 1000 exactly. Power and
+energy in watts and volt-amperes are integers when whole, else floats; voltage,
+current, var and varh are floats. A value without a known unit is kept as text.
+
 See docs/references.md for the documents referred to.
 """
 
@@ -393,6 +398,22 @@ def parse_p1_readout_content(
     return DataSet.parse_data_block(content.decode("ascii"))
 
 
+# Units of active and apparent power and energy, and of kilo reactive power and energy,
+# with the factor to the unit given in the result: W, Wh, VA, VAh, var or varh.
+_FACTOR_TO_BASE_UNIT = {
+    "w": 1,
+    "wh": 1,
+    "va": 1,
+    "vah": 1,
+    "kw": 1000,
+    "kwh": 1000,
+    "kva": 1000,
+    "kvah": 1000,
+    "kvar": 1000,
+    "kvarh": 1000,
+}
+
+
 def _decode_parsed(
     parsed: list[DataSet],
 ) -> dict[str, str | int | float | datetime]:
@@ -415,8 +436,8 @@ def _decode_parsed(
             unit = item.values[0].unit.lower() if item.values[0].unit else None
             if unit in ("v", "a", "var", "varh"):
                 value = float(item.values[0].value)
-            elif unit in ("kw", "kwh", "kvar", "kvarh"):
-                value = _scaled(item.values[0].value, 1000)
+            elif factor := _FACTOR_TO_BASE_UNIT.get(unit or ""):
+                value = _scaled(item.values[0].value, factor)
             elif obis.to_group_cdr_str() == "1.0.0":
                 value = _parse_p1_datetime(item.values[0].value)
             else:
