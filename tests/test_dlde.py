@@ -881,7 +881,6 @@ def test_every_kilowatt_up_to_ten_with_three_decimals_is_whole_watts() -> None:
     assert wrong == []
 
 
-@pytest.mark.xfail(strict=True, reason="W, Wh, VA and VAh give text")
 @pytest.mark.parametrize(
     ("line", "name", "expected"),
     [
