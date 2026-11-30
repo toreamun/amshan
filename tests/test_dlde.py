@@ -879,3 +879,26 @@ def test_every_kilowatt_up_to_ten_with_three_decimals_is_whole_watts() -> None:
     ]
 
     assert wrong == []
+
+
+@pytest.mark.xfail(strict=True, reason="W, Wh, VA and VAh give text")
+@pytest.mark.parametrize(
+    ("line", "name", "expected"),
+    [
+        ("1-0:1.8.0(009699947*Wh)", "active_power_import_total", 9699947),
+        ("1-0:1.7.0(000000274*W)", "active_power_import", 274),
+        ("1-0:1.8.0(12345678.123*Wh)", "active_power_import_total", 12345678.123),
+        ("1-0:1.7.0(1234.123*W)", "active_power_import", 1234.123),
+        ("1-0:9.7.0(1234.123*VA)", "9.7.0", 1234.123),
+        ("1-0:9.8.0(000001234*VAh)", "9.8.0", 1234),
+        ("1-0:9.7.0(0001.234*kVA)", "9.7.0", 1234),
+        ("1-0:9.8.0(0001.234*kVAh)", "9.8.0", 1234),
+    ],
+)
+def test_watt_and_volt_ampere_units_give_numbers(
+    line: str, name: str, expected: float
+) -> None:
+    decoded = dlde.decode_p1_readout_content(f"{line}\r\n".encode())
+
+    assert decoded[name] == expected
+    assert type(decoded[name]) is type(expected)
