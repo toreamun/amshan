@@ -852,3 +852,32 @@ def test_parse_strips_whitespace_and_skips_lines_without_address_or_value() -> N
     assert [(d.address, d.values[0].value) for d in data_sets] == [
         ("1-0:1.7.0", "00.500")
     ]
+
+
+@pytest.mark.xfail(strict=True, reason="the kilo units are truncated, not rounded")
+@pytest.mark.parametrize(
+    ("line", "name", "expected"),
+    [
+        ("1-0:21.7.0(0001.023*kW)", "active_power_import_l1", 1023),
+        ("1-0:3.8.0(00000518.309*kVArh)", "reactive_power_import_total", 518309),
+    ],
+)
+def test_kilo_unit_is_scaled_exactly(line: str, name: str, expected: int) -> None:
+    decoded = dlde.decode_p1_readout_content(f"{line}\r\n".encode())
+
+    assert decoded[name] == expected
+    assert type(decoded[name]) is int
+
+
+@pytest.mark.xfail(strict=True, reason="the kilo units are truncated, not rounded")
+def test_every_kilowatt_up_to_ten_with_three_decimals_is_whole_watts() -> None:
+    wrong = [
+        watts
+        for watts in range(10_000)
+        if dlde.decode_p1_readout_content(
+            f"1-0:1.7.0({watts // 1000:02d}.{watts % 1000:03d}*kW)\r\n".encode()
+        )["active_power_import"]
+        != watts
+    ]
+
+    assert wrong == []
