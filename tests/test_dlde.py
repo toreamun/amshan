@@ -901,3 +901,38 @@ def test_watt_and_volt_ampere_units_give_numbers(
 
     assert decoded[name] == expected
     assert type(decoded[name]) is type(expected)
+
+
+READOUTS_WITHOUT_VALUES = [
+    pytest.param(frames.p1_readout("KAM5MP123", []), id="no data lines"),
+    pytest.param(
+        frames.p1_readout("KAM5MP123", ["0-1:24.2.1(201231235959W)(00123.456*m3)"]),
+        id="only a line with several values",
+    ),
+    pytest.param(
+        frames.p1_readout("KAM5MP123", ["(1)", "abc"]),
+        id="only lines without address",
+    ),
+]
+IDENTIFICATION_ONLY = {"meter_manufacturer_id": "KAM", "meter_type_id": "MP123"}
+
+
+@pytest.mark.parametrize("readout", READOUTS_WITHOUT_VALUES)
+def test_readout_without_values_gives_the_identification(readout: bytes) -> None:
+    assert decode_p1_readout(DataReadout(readout)) == IDENTIFICATION_ONLY
+
+
+@pytest.mark.parametrize("readout", READOUTS_WITHOUT_VALUES)
+def test_autodecoder_gives_the_identification_of_a_readout_without_values(
+    readout: bytes,
+) -> None:
+    decoder = AutoDecoder()
+
+    assert decoder.decode_message(DataReadout(readout)) == IDENTIFICATION_ONLY
+    assert decoder.previous_success_decoder == "P1"
+
+
+@pytest.mark.xfail(strict=True, reason="content without values is an empty dictionary")
+def test_content_with_only_lines_with_several_values_is_rejected() -> None:
+    with pytest.raises(ValueError, match="no values"):
+        dlde.decode_p1_readout_content(b"0-1:24.2.1(201231235959W)(00123.456*m3)\r\n")
