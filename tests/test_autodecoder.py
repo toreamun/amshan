@@ -266,8 +266,13 @@ def test_decoders_reject_malformed_payload_with_expected_errors(payload: bytes) 
     assert _accepting_decoders(payload) == []
 
 
-def test_p1_value_out_of_float_range_does_not_raise() -> None:
-    assert AutoDecoder().decode_message_payload(b"1-0:1.7.0(1e999*kW)\r\n") is None
+def test_p1_value_out_of_float_range_does_not_raise(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.DEBUG, logger="han.autodecoder"):
+        assert AutoDecoder().decode_message_payload(b"1-0:1.7.0(1e999*kW)\r\n") is None
+
+    assert _warnings(caplog) == []
 
 
 def _accepting_decoders(payload: bytes) -> list[str]:
