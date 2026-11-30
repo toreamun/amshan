@@ -166,7 +166,7 @@ def _add_meter_time(
 def _value_of(element_name: str, value: Any) -> str | int | float:
     """Return a value of a Kaifa list, scaled when the field has a scaler.
 
-    Only the clock may hold a date-time, and a field with a scaler must be a number; else
+    Only the clock may hold a date-time, and a field with a scaler must be an integer; else
     the list is not the one its length or OBIS codes say.
     """
     if hasattr(value, "datetime"):

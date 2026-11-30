@@ -33,7 +33,8 @@ class AutoDecoder:
     logged with its traceback: a warning the first time for each decoder and error
     type, then at debug level. ``MemoryError`` and ``RecursionError`` are raised.
     Errors inside ``construct.Select`` and ``construct.GreedyRange`` are caught by
-    construct itself and end up as rejections.
+    construct itself: Select tries its next alternative and GreedyRange ends the list,
+    which usually ends as a rejection.
 
     ``decode_message`` logs an empty message at debug level. An error reading the
     payload of a message is logged with its traceback, a warning the first time for each
