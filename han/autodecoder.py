@@ -9,17 +9,22 @@ from typing import Any, ClassVar
 
 import construct
 
-from han import aidon, dlde, kaifa, kamstrup
+from han import aidon, cosem, dlde, kaifa, kamstrup
 from han.common import MeterMessageBase
 
 _LOGGER = logging.getLogger(__name__)
+
+# AutoDecoder warns once for each run of this many messages in a row that could not be
+# decoded. The class docstring gives the number too.
+_NOT_DECODED_IN_A_ROW_TO_WARN = 10
 
 
 class AutoDecoder:
     """
     Use this class to easily decode any supported meter message formats into a common dictionary format.
 
-    Every decoder is tried on each message (``decode_message`` skips an empty one).
+    Every decoder is tried on each message, except an encrypted one (see below);
+    ``decode_message`` skips an empty one.
     When exactly one decodes it, that result is used. When more than one does, the result from the decoder of the same family
     as the last unambiguous message is used; if there is no such message yet, or none
     of the accepting decoders is of that family, the first accepting decoder in
@@ -40,6 +45,13 @@ class AutoDecoder:
     payload of a message is logged with its traceback, a warning the first time for each
     message class, then at debug level; ``MemoryError`` and ``RecursionError`` are
     raised.
+
+    An encrypted message (a general-glo-ciphering APDU, with or without the LLC header;
+    han reads no such APDU, even one that is only authenticated) is not decoded: this is
+    logged at info level the first time, then at debug level. After 10 messages in a row
+    that could not be decoded (encrypted, empty, unreadable or accepted by no decoder),
+    a warning is logged, once for each such run; when a message is decoded again after
+    the warning, this is logged at info level and the count starts over.
     """
 
     # The family of a decoder (the manufacturer, or the format for P1) is the part of
@@ -62,10 +74,12 @@ class AutoDecoder:
         self.__previous_success: str | None = None
         # Family of the last message only one decoder could decode.
         self.__known_family: str | None = None
-        # What has already been logged as a warning (an unexpected error by decoder and
-        # error type, an error reading the payload by message class, or a set of
-        # decoders that accepted the same message).
-        self.__warned: set[tuple[object, ...]] = set()
+        # What has already been logged above debug level (an unexpected error by decoder
+        # and error type, an error reading the payload by message class, a set of
+        # decoders that accepted the same message, or that a message was encrypted).
+        self.__logged_once: set[tuple[object, ...]] = set()
+        # Messages in a row that could not be decoded.
+        self.__not_decoded_in_a_row = 0
 
     @property
     def previous_success_decoder(self) -> str | None:
@@ -81,8 +95,9 @@ class AutoDecoder:
         """
         Decode meter message payload as a dictionary.
 
-        Every decoder is tried; see the class docstring for which result is used.
-        :rtype: dictionary or None if none of the decoders worked.
+        The decoders are tried; see the class docstring for which result is used.
+        :rtype: dictionary, or None if the payload is encrypted or none of the decoders
+            worked.
         """
         return self._decode(payload, None)
 
@@ -92,30 +107,40 @@ class AutoDecoder:
         """
         Decode meter message as a dictionary.
 
-        Every decoder is tried; see the class docstring for which result is used.
+        The decoders are tried; see the class docstring for which result is used.
         :rtype: dictionary, or None if the message is empty, its payload cannot be read,
-            or none of the decoders worked.
+            it is encrypted, or none of the decoders worked.
         """
         try:
             payload = message.payload
         except (MemoryError, RecursionError):
             raise
         except Exception:  # noqa: BLE001 - an error in a message class must not stop the caller
-            self._warn_first_time(
+            self._log_first_time(
                 ("payload", type(message)),
                 "Unexpected error reading the payload of %s",
                 type(message).__name__,
                 exc_info=True,
             )
+            self._not_decoded()
             return None
         if not payload:
             _LOGGER.debug("Empty %s, not decoded", type(message).__name__)
+            self._not_decoded()
             return None
         return self._decode(payload, message)
 
     def _decode(
         self, payload: bytes, message: MeterMessageBase | None
     ) -> dict[str, str | int | float | datetime] | None:
+        if cosem._is_general_glo_ciphering(payload):
+            self._log_first_time(
+                ("encrypted",),
+                "Message is encrypted (general-glo-ciphering), which han does not read",
+                level=logging.INFO,
+            )
+            self._not_decoded(encrypted=True)
+            return None
         accepted: list[tuple[str, dict[str, str | int | float | datetime]]] = []
         # Why each decoder rejected the message, kept as text (and only for debug
         # logging): an exception would keep this frame alive through its traceback.
@@ -135,7 +160,7 @@ class AutoDecoder:
             except (MemoryError, RecursionError):
                 raise
             except Exception as ex:  # noqa: BLE001 - an unexpected error in one decoder must not stop the others
-                self._warn_first_time(
+                self._log_first_time(
                     ("error", name, type(ex)),
                     "Unexpected error in decoder %s",
                     name,
@@ -153,6 +178,7 @@ class AutoDecoder:
                     len(payload),
                     "; ".join(rejected),
                 )
+            self._not_decoded()
             return None
         if len(accepted) == 1:
             name, decoded = accepted[0]
@@ -163,21 +189,49 @@ class AutoDecoder:
                 (a for a in accepted if _family(a[0]) == self.__known_family),
                 accepted[0],
             )
-            self._warn_first_time(
+            self._log_first_time(
                 ("ambiguity", names, name),
                 "Message decoded by several decoders %s, using %s",
                 names,
                 name,
             )
         self.__previous_success = name
+        self._decoded()
         return decoded
 
-    def _warn_first_time(
-        self, key: tuple[object, ...], msg: str, *args: object, **kwargs: Any
+    def _decoded(self) -> None:
+        """Note a decoded message, and say so if there was a warning before it."""
+        if self.__not_decoded_in_a_row >= _NOT_DECODED_IN_A_ROW_TO_WARN:
+            _LOGGER.info(
+                "Messages are decoded again, after %d in a row that could not be decoded",
+                self.__not_decoded_in_a_row,
+            )
+        self.__not_decoded_in_a_row = 0
+
+    def _not_decoded(self, *, encrypted: bool = False) -> None:
+        """Count a message that could not be decoded, and warn when there are enough in a row."""
+        self.__not_decoded_in_a_row += 1
+        if self.__not_decoded_in_a_row == _NOT_DECODED_IN_A_ROW_TO_WARN:
+            _LOGGER.warning(
+                "%d messages in a row could not be decoded; %s",
+                self.__not_decoded_in_a_row,
+                "the last was encrypted, which han does not read"
+                if encrypted
+                else "debug logging for han.autodecoder shows why",
+            )
+
+    def _log_first_time(
+        self,
+        key: tuple[object, ...],
+        msg: str,
+        *args: object,
+        level: int = logging.WARNING,
+        **kwargs: Any,
     ) -> None:
-        """Log as a warning the first time for this key in this AutoDecoder, then at debug level."""
-        level = logging.DEBUG if key in self.__warned else logging.WARNING
-        self.__warned.add(key)
+        """Log at ``level`` (a warning by default) the first time for this key in this AutoDecoder, then at debug level."""
+        if key in self.__logged_once:
+            level = logging.DEBUG
+        self.__logged_once.add(key)
         _LOGGER.log(level, msg, *args, **kwargs)
 
 

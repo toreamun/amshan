@@ -460,6 +460,28 @@ LongInvokeIdAndPriority = construct.BitStruct(
 
 ApduTag = construct.Enum(construct.Int8ub, data_notification=0x0F)
 
+# The tag of a general-glo-ciphering APDU: another xDLMS APDU protected with the global
+# key, authenticated, encrypted or both (Green Book Ed. 9, 9.2.7.2.4.7). Kamstrup meters
+# may send their push lists this way (Kamstrup 5512-2584, 6). The tag value is not in
+# the excerpt (Green Book Ed. 9); it is the value in Gurux DLMS.
+_GENERAL_GLO_CIPHERING = 0xDB
+
+
+def _is_general_glo_ciphering(payload: bytes) -> bool:
+    """Return whether the payload starts with the tag of a general-glo-ciphering APDU.
+
+    The APDU may follow an LLC header (E6, E6 or E7, 00; Green Book Ed. 9, 8.3.2), as in
+    an HDLC frame. The decoders check neither the tag nor the LLC header, so this is the
+    only place an encrypted message is told apart.
+    """
+    return payload.startswith(_GENERAL_GLO_CIPHERING_STARTS)
+
+
+_GENERAL_GLO_CIPHERING_STARTS = tuple(
+    llc + bytes((_GENERAL_GLO_CIPHERING,))
+    for llc in (b"", b"\xe6\xe6\x00", b"\xe6\xe7\x00")
+)
+
 
 def _get_apdu_struct(notification_body: construct.Struct) -> construct.Struct:
     return construct.Struct(

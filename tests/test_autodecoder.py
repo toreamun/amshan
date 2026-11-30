@@ -1404,7 +1404,6 @@ ENCRYPTED_PAYLOADS = [
 NOT_DECODED = b"\x01\x02\x03"
 
 
-@pytest.mark.xfail(strict=True, reason="encrypted content is not told apart")
 @pytest.mark.parametrize("payload", ENCRYPTED_PAYLOADS)
 def test_encrypted_message_is_logged_as_info_once_then_debug(
     payload: bytes, caplog: pytest.LogCaptureFixture
@@ -1419,7 +1418,6 @@ def test_encrypted_message_is_logged_as_info_once_then_debug(
     assert decoder.previous_success_decoder is None
 
 
-@pytest.mark.xfail(strict=True, reason="no warning when messages are not decoded")
 def test_warning_after_ten_messages_in_a_row_not_decoded(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -1451,7 +1449,6 @@ def test_no_warning_when_a_message_is_decoded_within_ten(
     assert _messages(caplog, logging.INFO) == []
 
 
-@pytest.mark.xfail(strict=True, reason="no warning when messages are not decoded")
 def test_info_when_messages_are_decoded_again_after_the_warning(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -1469,7 +1466,6 @@ def test_info_when_messages_are_decoded_again_after_the_warning(
     assert len(_warnings(caplog)) == 2
 
 
-@pytest.mark.xfail(strict=True, reason="no warning when messages are not decoded")
 @pytest.mark.parametrize("payload", ENCRYPTED_PAYLOADS)
 def test_warning_says_the_messages_are_encrypted(
     payload: bytes, caplog: pytest.LogCaptureFixture
@@ -1483,7 +1479,6 @@ def test_warning_says_the_messages_are_encrypted(
     assert "encrypted" in warning
 
 
-@pytest.mark.xfail(strict=True, reason="no warning when messages are not decoded")
 def test_empty_messages_and_unreadable_payloads_count_as_not_decoded(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -1497,7 +1492,6 @@ def test_empty_messages_and_unreadable_payloads_count_as_not_decoded(
     assert any("10 messages in a row" in w for w in _warnings(caplog))
 
 
-@pytest.mark.xfail(strict=True, reason="no warning when messages are not decoded")
 def test_each_autodecoder_counts_on_its_own(caplog: pytest.LogCaptureFixture) -> None:
     first, second = AutoDecoder(), AutoDecoder()
     with caplog.at_level(logging.DEBUG, logger="han.autodecoder"):
