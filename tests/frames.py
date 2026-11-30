@@ -48,6 +48,18 @@ def data_notification(body: bytes, date_time: bytes = b"\x00") -> bytes:
     return LLC + b"\x0f" + b"\x40\x00\x00\x00" + date_time + body
 
 
+def general_glo_ciphering() -> bytes:
+    """Build a general-glo-ciphering APDU (tag 0xDB) without LLC.
+
+    Made-up system title, security control 0x30 (authenticated encryption),
+    invocation counter 1 and 32 octets standing for the ciphertext and
+    authentication tag.
+    """
+    system_title = b"\x08" + b"SYSTITLE"
+    content = b"\x30" + (1).to_bytes(4, "big") + bytes(range(32))
+    return b"\xdb" + system_title + bytes([len(content)]) + content
+
+
 def obis(code: str) -> bytes:
     """Encode an OBIS code 'a.b.c.d.e.f' as COSEM octet-string."""
     return b"\x09\x06" + bytes(int(x) for x in code.split("."))
