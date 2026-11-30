@@ -935,3 +935,101 @@ def test_autodecoder_gives_the_identification_of_a_readout_without_values(
 def test_content_with_only_lines_with_several_values_is_rejected() -> None:
     with pytest.raises(ValueError, match="no values"):
         dlde.decode_p1_readout_content(b"0-1:24.2.1(201231235959W)(00123.456*m3)\r\n")
+
+
+def _decoded_line(line: str) -> dict[str, object]:
+    return dict(dlde.decode_p1_readout_content(f"{line}\r\n".encode()))
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["abc*kW", "*kW", "*W", "nan*kW", "snan*kW", "inf*W", "-inf*kWh", "1e999*kWh"],
+)
+def test_value_with_power_unit_that_is_not_a_number_is_rejected(value: str) -> None:
+    with pytest.raises(ValueError, match="Not a number"):
+        _decoded_line(f"1-0:1.7.0({value})")
+
+
+@pytest.mark.xfail(strict=True, reason="decimal.Overflow is not caught")
+@pytest.mark.parametrize("value", ["1e999999*kW", "1e1000000*W", "-1e999999*kWh"])
+def test_number_beyond_the_decimal_range_is_rejected(value: str) -> None:
+    with pytest.raises(ValueError, match="Not a number"):
+        _decoded_line(f"1-0:1.7.0({value})")
+
+
+@pytest.mark.xfail(strict=True, reason="voltage and current take nan and inf")
+@pytest.mark.parametrize("value", ["nan*V", "inf*A", "1e999*var", "-inf*varh"])
+def test_voltage_current_or_var_that_is_not_a_finite_number_is_rejected(
+    value: str,
+) -> None:
+    with pytest.raises(ValueError, match="Not a number"):
+        _decoded_line(f"1-0:32.7.0({value})")
+
+
+@pytest.mark.parametrize(
+    ("line", "name"),
+    [
+        ("1-0:32.7.0(230*V)", "voltage_l1"),
+        ("1-0:32.7.0(230.0*V)", "voltage_l1"),
+        ("1-0:31.7.0(005*A)", "current_l1"),
+        ("1-0:3.7.0(0000123*var)", "reactive_power_import"),
+        ("1-0:3.8.0(0000123*varh)", "reactive_power_import_total"),
+    ],
+)
+def test_volt_ampere_and_var_stay_floats(line: str, name: str) -> None:
+    assert type(_decoded_line(line)[name]) is float
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("-0001.023*kW", -1023),
+        ("-00.000*kW", 0),
+        ("-1234.5*W", -1234.5),
+        ("0001*kW", 1000),
+        ("1.5*kW", 1500),
+        ("1.0234*kW", 1023.4),
+        ("1.0230*kW", 1023),
+        ("1234.0*W", 1234),
+        ("99999999.999*kWh", 99999999999),
+        ("1.5*KW", 1500),
+        ("1.5*Kw", 1500),
+        ("1.5*KWH", 1500),
+        ("1.5*KVAH", 1500),
+        ("1.5*KVAR", 1500),
+        ("1500*WH", 1500),
+        ("1500*vah", 1500),
+    ],
+)
+def test_power_and_energy_are_integers_when_whole(value: str, expected: float) -> None:
+    decoded = _decoded_line(f"1-0:1.7.0({value})")["active_power_import"]
+
+    assert decoded == expected
+    assert type(decoded) is type(expected)
+
+
+def test_readout_with_one_value_among_lines_without_values_is_decoded() -> None:
+    readout = frames.p1_readout(
+        "KAM5",
+        ["(1)", "abc", "1-0:1.7.0(00.500*kW)", "0-1:24.2.1(201231235959W)(1*m3)"],
+    )
+
+    assert AutoDecoder().decode_message(DataReadout(readout)) == {
+        "active_power_import": 500,
+        "meter_manufacturer_id": "KAM",
+    }
+
+
+@pytest.mark.xfail(strict=True, reason="one unreadable value rejects the readout")
+@pytest.mark.parametrize("value", ["*W", "abc*kW", "nan*VA"])
+def test_unreadable_value_does_not_reject_the_other_values(value: str) -> None:
+    decoded = dlde.decode_p1_readout_content(
+        f"1-0:1.7.0(01.000*kW)\r\n1-0:2.7.0({value})\r\n".encode()
+    )
+
+    assert decoded["active_power_import"] == 1000
+
+
+@pytest.mark.xfail(strict=True, reason="a unit with a space is kept as text")
+def test_unit_with_a_space_is_read() -> None:
+    assert _decoded_line("1-0:1.7.0(1.5* kW)")["active_power_import"] == 1500
