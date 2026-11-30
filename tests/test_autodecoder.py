@@ -1077,7 +1077,7 @@ def test_kaifa_clock_out_of_range_is_left_out(clock: bytes, obis_list: bool) -> 
 
 
 @pytest.mark.parametrize(
-    ("decoder", "message"),
+    ("decoder", "message", "reason"),
     [
         pytest.param(
             kaifa.decode_frame_content,
@@ -1085,11 +1085,13 @@ def test_kaifa_clock_out_of_range_is_left_out(clock: bytes, obis_list: bool) -> 
                 frames.structure(frames.double_long_unsigned(1234)),
                 frames.date_time(year=2000, month=1, day=1, clock_status=0x01),
             ),
+            "clock status says invalid",
             id="kaifa-invalid",
         ),
         pytest.param(
             kamstrup.decode_frame_content,
             kamstrup_list_2(b"\x00", header=frames.date_time(hour=24)),
+            "out of range",
             id="kamstrup-out-of-range",
         ),
     ],
@@ -1098,13 +1100,38 @@ def test_time_in_the_header_that_is_left_out_is_logged(
     caplog: pytest.LogCaptureFixture,
     decoder: Callable[[bytes], Any],
     message: bytes,
+    reason: str,
 ) -> None:
     with caplog.at_level(logging.DEBUG, logger="han.cosem"):
         decoded = decoder(message)
 
     assert "meter_datetime" not in decoded
     (record,) = caplog.records
-    assert "left out" in record.getMessage()
+    assert reason in record.getMessage()
+
+
+@pytest.mark.parametrize(
+    ("decoder", "message"),
+    [
+        pytest.param(
+            kamstrup.decode_frame_content,
+            kamstrup_list_2(b"\x09" + frames.date_time(clock_status=0x01)),
+            id="kamstrup-clock-invalid",
+        ),
+        pytest.param(
+            kaifa.decode_frame_content,
+            kaifa_list_3(
+                b"\x09" + TIME_NOT_SPECIFIED,
+                header=frames.date_time(clock_status=0x01),
+            ),
+            id="kaifa-header-invalid",
+        ),
+    ],
+)
+def test_invalid_time_is_not_used_when_there_is_no_other(
+    decoder: Callable[[bytes], Any], message: bytes
+) -> None:
+    assert "meter_datetime" not in decoder(message)
 
 
 def test_kaifa_clock_with_day_of_week_0_is_decoded() -> None:
