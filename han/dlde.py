@@ -21,8 +21,10 @@ See docs/references.md for the documents referred to.
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal, InvalidOperation
 from re import Pattern
 from re import compile as regex_compile
 from typing import cast
@@ -414,7 +416,7 @@ def _decode_parsed(
             if unit in ("v", "a", "var", "varh"):
                 value = float(item.values[0].value)
             elif unit in ("kw", "kwh", "kvar", "kvarh"):
-                value = int(float(item.values[0].value) * 1000)
+                value = _scaled(item.values[0].value, 1000)
             elif obis.to_group_cdr_str() == "1.0.0":
                 value = _parse_p1_datetime(item.values[0].value)
             else:
@@ -423,6 +425,21 @@ def _decode_parsed(
             decoded[element_name] = value
 
     return decoded
+
+
+def _scaled(text: str, factor: int) -> int | float:
+    """Return a number in the readout multiplied by the factor, exactly.
+
+    The result is an integer when it is whole (0001.023 kW is 1023 W), else a float.
+    """
+    try:
+        value = Decimal(text) * factor
+    except InvalidOperation as ex:
+        raise ValueError(f"Not a number: {text!r}") from ex
+    as_float = float(value)
+    if not math.isfinite(as_float):
+        raise ValueError(f"Not a number in range: {text!r}")
+    return int(value) if value == value.to_integral_value() else as_float
 
 
 def decode_p1_readout_content(
