@@ -429,7 +429,7 @@ class TestDecode:
             "active_power_import": 2301,
             "active_power_import_l1": 622,
             "active_power_import_l2": 667,
-            "active_power_import_l3": 1010,
+            "active_power_import_l3": 1011,
             "active_power_import_total": 10501076,
             "current_l1": 2.8,
             "current_l2": 2.9,
@@ -854,7 +854,6 @@ def test_parse_strips_whitespace_and_skips_lines_without_address_or_value() -> N
     ]
 
 
-@pytest.mark.xfail(strict=True, reason="the kilo units are truncated, not rounded")
 @pytest.mark.parametrize(
     ("line", "name", "expected"),
     [
@@ -869,7 +868,6 @@ def test_kilo_unit_is_scaled_exactly(line: str, name: str, expected: int) -> Non
     assert type(decoded[name]) is int
 
 
-@pytest.mark.xfail(strict=True, reason="the kilo units are truncated, not rounded")
 def test_every_kilowatt_up_to_ten_with_three_decimals_is_whole_watts() -> None:
     wrong = [
         watts
