@@ -425,6 +425,11 @@ def test_date_time_value_logs_a_doubtful_time_at_debug_level(
         (b"\xe6\xe7\x00\x0f\x40", False),
         (b"\xe6\xe7\x01\xdb\x08", False),
         (b"\x00\x00\x00\xdb\x08", False),
+        (b"\xdb", True),
+        (b"\xe6\xe7\x00", False),
+        (b"\xe6\xe6\x00", False),
+        (b"\xe7\xe6\x00\xdb\x08", False),
+        (b"\x0f\x40\x00\x00\x00\xdb", False),
         (b"", False),
     ],
 )
