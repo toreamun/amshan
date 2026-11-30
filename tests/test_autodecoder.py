@@ -1609,7 +1609,6 @@ def test_unexpected_errors_in_the_decoders_count_as_not_decoded(
     assert any("10 messages in a row" in w for w in _warnings(caplog))
 
 
-@pytest.mark.xfail(strict=True, reason="the warning tells only about the last message")
 @pytest.mark.parametrize(
     ("first", "last", "encrypted"),
     [
