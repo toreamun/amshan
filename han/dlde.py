@@ -19,9 +19,10 @@ A value with a known unit is decoded as a number in W, Wh, VA, VAh, var, varh, V
 a value in kW, kWh, kVA, kVAh, kvar or kvarh is multiplied by 1000 exactly. A value in
 W, Wh, VA, VAh or a kilo unit is an integer when whole, else a float (so 0.012 kvar is
 the integer 12); a value in V, A, var or varh is always a float. A value with such a
-unit that is not a finite number rejects the readout. A value without a known unit is
-kept as text. Content with no value that can be decoded is rejected, but a whole
-readout then gives the manufacturer and type from its identification line.
+unit that is not a number within the float range rejects the readout. A value without
+a known unit is kept as text, except the meter time. Content with no value that can
+be decoded is rejected, but a whole readout then gives the manufacturer and type from
+its identification line.
 
 See docs/references.md for the documents referred to.
 """
@@ -32,7 +33,7 @@ import logging
 import math
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import Decimal
+from decimal import Context, Decimal, localcontext
 from re import Pattern
 from re import compile as regex_compile
 from typing import cast
@@ -451,13 +452,21 @@ def _decode_parsed(
     return decoded
 
 
+# Decimal arithmetic is rounded to the precision of the current context, which the
+# caller may have set (the default is 28 digits). A value is at most 32 characters
+# (IEC 62056-21), so at most 32 digits, and multiplying by 1000 adds at most 4, giving
+# 36; a precision of 40 keeps every digit, whatever the context of the caller.
+_EXACT = Context(prec=40)
+
+
 def _scaled(text: str, factor: int) -> int | float:
     """Return a number in the readout multiplied by the factor, exactly.
 
     The result is an integer when it is whole (0001.023 kW is 1023 W), else a float.
     """
     try:
-        value = Decimal(text) * factor
+        with localcontext(_EXACT):
+            value = Decimal(text) * factor
     except ArithmeticError as ex:  # not a number, or beyond the Decimal range
         raise ValueError(f"Not a number: {text!r}") from ex
     as_float = float(value)
