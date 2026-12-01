@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import sys
 import typing
+import warnings
 from collections.abc import Awaitable
 from typing import Any
 
@@ -350,6 +352,11 @@ def held_sleep(monkeypatch: pytest.MonkeyPatch) -> HeldSleep:
     return held
 
 
+WALL_CLOCK = pytest.mark.xfail(
+    strict=True, raises=AssertionError, reason="measured with the wall clock"
+)
+
+
 class TestConnectionManager:
     """ConnectionManager."""
 
@@ -417,6 +424,83 @@ class TestConnectionManager:
         manager.close()
         await ended(loop_task)
         assert sleeps == [manager.connection_lost_back_off_sleep_sec]
+
+    @pytest.mark.parametrize(
+        ("ticks", "threshold", "backs_off"),
+        [
+            pytest.param(
+                range(0, 1000, 100), 5, False, id="far apart", marks=WALL_CLOCK
+            ),
+            pytest.param([0, 1], 5, True, id="close together from 0"),
+            pytest.param(
+                [0, 5], 5, False, id="just the threshold apart", marks=WALL_CLOCK
+            ),
+            pytest.param([0, 10], 50, True, id="within a threshold of 50"),
+            pytest.param(
+                [0, 3], 1, False, id="beyond a threshold of 1", marks=WALL_CLOCK
+            ),
+        ],
+    )
+    async def test_time_between_losses_is_measured_with_the_monotonic_clock(
+        self,
+        ticks: typing.Iterable[int],
+        threshold: int,
+        backs_off: bool,
+        sleeps: list[float],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        # time.monotonic() at each loss; 0 is a time like any other.
+        clock = iter(ticks)
+        monkeypatch.setattr(
+            meter_connection, "monotonic", lambda: next(clock), raising=False
+        )
+        connections = FakeConnections()
+        manager = ConnectionManager(connections.factory)
+        manager.connection_lost_back_off_threshold = threshold
+        loop_task = asyncio.create_task(manager.connect_loop())
+
+        (await connections.wait_connected()).connection_lost(None)
+        (await connections.wait_connected()).connection_lost(None)
+        await connections.wait_connected()
+
+        manager.close()
+        await ended(loop_task)
+        expected = [manager.connection_lost_back_off_sleep_sec] if backs_off else []
+        assert sleeps == expected
+
+    @pytest.mark.xfail(
+        strict=True, raises=DeprecationWarning, reason="datetime.utcnow() is deprecated"
+    )
+    def test_measuring_a_loss_gives_no_deprecation_warning(self) -> None:
+        manager = ConnectionManager(FakeConnections().factory)
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", DeprecationWarning)
+            manager._update_connection_lost_circuit_breaker()
+
+    @pytest.mark.xfail(
+        sys.version_info >= (3, 14),
+        strict=True,
+        raises=DeprecationWarning,
+        reason="asyncio.iscoroutinefunction() is deprecated from Python 3.14",
+    )
+    @pytest.mark.filterwarnings("error::DeprecationWarning")
+    def test_creating_a_manager_gives_no_deprecation_warning(self) -> None:
+        ConnectionManager(FakeConnections().factory)
+
+    @pytest.mark.xfail(
+        strict=True, raises=AssertionError, reason="set from the sleep constant"
+    )
+    def test_threshold_is_set_from_its_own_constant(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            ConnectionManager, "DEFAULT_CONNECTION_LOST_BACK_OFF_THRESHOLD", 7
+        )
+
+        manager = ConnectionManager(FakeConnections().factory)
+
+        assert manager.connection_lost_back_off_threshold == 7
 
     async def test_close_while_waiting_for_back_off(
         self, monkeypatch: pytest.MonkeyPatch
