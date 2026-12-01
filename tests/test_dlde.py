@@ -1051,3 +1051,11 @@ def test_value_with_many_digits_just_off_a_whole_number_is_a_float() -> None:
     decoded = _decoded_line("1-0:1.7.0(0.99999999999999999999999999999*kW)")
 
     assert type(decoded["active_power_import"]) is float
+
+
+@pytest.mark.xfail(strict=True, reason="a value longer than the precision is rounded")
+def test_value_with_more_digits_than_the_format_allows_is_scaled_exactly() -> None:
+    # 45 significant digits, more than the 32 characters the format allows.
+    decoded = _decoded_line(f"1-0:1.7.0(0.{'9' * 45}*kW)")
+
+    assert type(decoded["active_power_import"]) is float
