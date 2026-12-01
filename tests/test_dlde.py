@@ -1204,3 +1204,34 @@ def test_other_line_that_cannot_be_read_stays_at_debug_level(
         dlde.decode_p1_readout_content(content)
 
     assert _levels(caplog, line[: line.index("(")]) == [logging.DEBUG] * 2
+
+
+@pytest.mark.xfail(strict=True, reason="only the DSMR time format is read")
+@pytest.mark.parametrize(
+    "value",
+    ["20240111 09:35:00", "2024-01-11 09:35:00"],
+    ids=["NES", "with dashes"],
+)
+def test_meter_time_without_dst_suffix_is_read_as_naive_local_time(value: str) -> None:
+    decoded = dlde.decode_p1_readout_content(
+        f"0-0:1.0.0({value})\r\n1-0:1.7.0(00.500*kW)\r\n".encode()
+    )
+    meter_time = decoded.get("meter_datetime")
+
+    assert meter_time == datetime(2024, 1, 11, 9, 35)
+    assert isinstance(meter_time, datetime)
+    assert meter_time.tzinfo is None
+
+
+@pytest.mark.xfail(strict=True, reason="only the DSMR time format is read")
+def test_nes_readout_gives_the_meter_time() -> None:
+    readout = DataReadout(
+        frames.p1_readout(
+            "NES5:83335-3E", ["0-0:1.0.0(20240111 09:35:00)", "1-0:1.7.0(00.500*kW)"]
+        )
+    )
+
+    decoded = AutoDecoder().decode_message(readout)
+
+    assert decoded is not None
+    assert decoded["meter_datetime"] == datetime(2024, 1, 11, 9, 35)
