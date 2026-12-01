@@ -8,6 +8,8 @@ from collections.abc import AsyncIterator
 import pytest
 from hypothesis import HealthCheck, settings
 
+from han import dlde
+
 # No per-example deadline: timing on shared CI runners varies too much.
 settings.register_profile(
     "amshan", deadline=None, suppress_health_check=[HealthCheck.too_slow]
@@ -28,3 +30,9 @@ async def cancel_leftover_tasks() -> AsyncIterator[None]:
     for task in leftovers:
         task.cancel()
     await asyncio.gather(*leftovers, return_exceptions=True)
+
+
+@pytest.fixture(autouse=True)
+def forget_p1_fields_warned() -> None:
+    """Let each test see the first warning for a P1 field that cannot be read."""
+    dlde._fields_warned.clear()
