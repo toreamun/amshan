@@ -1167,3 +1167,35 @@ def test_text_value_with_several_unit_separators_does_not_reject_the_readout() -
     )
 
     assert decoded["active_power_export"] == 500
+
+
+def _levels(caplog: pytest.LogCaptureFixture, address: str) -> list[int]:
+    return [r.levelno for r in caplog.records if address in r.getMessage()]
+
+
+@pytest.mark.xfail(strict=True, reason="a known field that cannot be read is debug")
+def test_known_field_that_cannot_be_read_is_a_warning_the_first_time(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    content = b"1-0:1.7.0(abc*kW)\r\n1-0:2.7.0(00.500*kW)\r\n"
+    with caplog.at_level(logging.DEBUG, logger="han.dlde"):
+        dlde.decode_p1_readout_content(content)
+        dlde.decode_p1_readout_content(content)
+
+    assert _levels(caplog, "1-0:1.7.0") == [logging.WARNING, logging.DEBUG]
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["F.F(00000000)", "1-0:1.6.0(250903174500S)(02.398*kW)", "1-0:99.99.0(abc*kW)"],
+    ids=["address with letters", "several values", "unknown field"],
+)
+def test_other_line_that_cannot_be_read_stays_at_debug_level(
+    line: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    content = f"{line}\r\n1-0:2.7.0(00.500*kW)\r\n".encode()
+    with caplog.at_level(logging.DEBUG, logger="han.dlde"):
+        dlde.decode_p1_readout_content(content)
+        dlde.decode_p1_readout_content(content)
+
+    assert _levels(caplog, line[: line.index("(")]) == [logging.DEBUG] * 2
