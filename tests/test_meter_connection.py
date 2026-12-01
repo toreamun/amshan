@@ -465,9 +465,6 @@ class TestConnectionManager:
     def test_creating_a_manager_gives_no_deprecation_warning(self) -> None:
         ConnectionManager(FakeConnections().factory)
 
-    @pytest.mark.xfail(
-        strict=True, raises=AssertionError, reason="set from the sleep constant"
-    )
     def test_threshold_is_set_from_its_own_constant(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
