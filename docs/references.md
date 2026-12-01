@@ -10,6 +10,7 @@ titles in the published table of contents; their text is not copied.
 |---|---|---|---|
 | IEC 62056-21 | IEC 62056-21:2002 Ed. 1.0, *Electricity metering – Data exchange for meter reading, tariff and load control – Part 21: Direct local data exchange* | [IEC webstore](https://webstore.iec.ch/en/publication/6398) | Paid |
 | DSMR P1 4.2.2 | *Dutch Smart Meter Requirements, P1 Companion Standard*, version 4.2.2 Final, 2014-03-14 | [Netbeheer Nederland](https://www.netbeheernederland.nl/sites/default/files/2024-02/dsmr_v4.2.2_final_p1.pdf) | Free |
+| DSMR P1 5.0.2 | *Dutch Smart Meter Requirements, P1 Companion Standard*, version 5.0.2 Final, 2016-02-26 | [Netbeheer Nederland](https://www.netbeheernederland.nl/sites/default/files/2024-02/dsmr_5.0.2_p1_companion_standard.pdf) | Free |
 | FLAG ID | *FLAG ID list* (three letter manufacturer identifiers) | [DLMS User Association](https://www.dlms.com/flag-id/flag-id-list) | Free |
 | Green Book Ed. 9 | DLMS UA 1000-2 Ed. 9 Excerpt, *DLMS/COSEM Architecture and Protocols*, 2019-05-08. An older free excerpt that includes the HDLC chapter (the free Ed. 12 excerpt does not), the LLC header and the DataNotification service | [DLMS User Association](https://www.dlms.com/core-specifications/) (current edition) | Excerpt free, full edition paid |
 | ISO/IEC 13239 | ISO/IEC 13239:2002, *High-level data link control (HDLC) procedures* | [IEC webstore](https://webstore.iec.ch/en/publication/9742) | Paid |
