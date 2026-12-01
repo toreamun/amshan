@@ -949,39 +949,51 @@ def _decoded_line(line: str) -> dict[str, object]:
     return dict(dlde.decode_p1_readout_content(f"{line}\r\n".encode()))
 
 
-def _assert_left_out(line: str, caplog: pytest.LogCaptureFixture) -> None:
-    """Assert that the line is left out with its reason, and the other value kept."""
+LINES_LEFT_OUT = [
+    *(
+        pytest.param(f"1-0:1.7.0({value})", "Not a number", id=value)
+        for value in (
+            "abc*kW",
+            "*kW",
+            "*W",
+            "nan*kW",
+            "snan*kW",
+            "inf*W",
+            "-inf*kWh",
+            "1e999*kWh",
+            "1e999999*kW",
+            "1e1000000*W",
+            "-1e999999*kWh",
+            "nan*VA",
+        )
+    ),
+    *(
+        pytest.param(f"1-0:32.7.0({value})", "Not a number", id=value)
+        for value in ("nan*V", "inf*A", "1e999*var", "-inf*varh")
+    ),
+    pytest.param("0-0:1.0.0(20240111 09:35:00)", "", id="time in another format"),
+    pytest.param("0-0:1.0.0(2402292500)", "", id="time that does not exist"),
+    pytest.param("F.F(00000000)", "obis", id="address with letters"),
+    pytest.param(
+        "1-0:1.6.0(250903174500S)(02.398*kW)", "2 values", id="several values"
+    ),
+]
+
+
+@pytest.mark.parametrize(("line", "reason"), LINES_LEFT_OUT)
+def test_line_that_cannot_be_read_is_left_out_and_logged(
+    line: str, reason: str, caplog: pytest.LogCaptureFixture
+) -> None:
     with caplog.at_level(logging.DEBUG, logger="han.dlde"):
         decoded = dlde.decode_p1_readout_content(
             f"{line}\r\n1-0:2.7.0(00.500*kW)\r\n".encode()
         )
 
     assert decoded == {"active_power_export": 500}
-    assert any("Not a number" in r.getMessage() for r in caplog.records)
-
-
-@pytest.mark.parametrize(
-    "value",
-    ["abc*kW", "*kW", "*W", "nan*kW", "snan*kW", "inf*W", "-inf*kWh", "1e999*kWh"],
-)
-def test_value_with_power_unit_that_is_not_a_finite_number_is_left_out(
-    value: str, caplog: pytest.LogCaptureFixture
-) -> None:
-    _assert_left_out(f"1-0:1.7.0({value})", caplog)
-
-
-@pytest.mark.parametrize("value", ["1e999999*kW", "1e1000000*W", "-1e999999*kWh"])
-def test_result_beyond_the_decimal_range_is_left_out(
-    value: str, caplog: pytest.LogCaptureFixture
-) -> None:
-    _assert_left_out(f"1-0:1.7.0({value})", caplog)
-
-
-@pytest.mark.parametrize("value", ["nan*V", "inf*A", "1e999*var", "-inf*varh"])
-def test_voltage_current_or_var_that_is_not_a_finite_number_is_left_out(
-    value: str, caplog: pytest.LogCaptureFixture
-) -> None:
-    _assert_left_out(f"1-0:32.7.0({value})", caplog)
+    address = line[: line.index("(")]
+    (record,) = [r for r in caplog.records if address in r.getMessage()]
+    assert record.levelno == logging.DEBUG
+    assert reason in record.getMessage()
 
 
 @pytest.mark.parametrize(
@@ -1038,15 +1050,6 @@ def test_readout_with_one_value_among_lines_without_values_is_decoded() -> None:
     }
 
 
-@pytest.mark.parametrize("value", ["*W", "abc*kW", "nan*VA"])
-def test_unreadable_value_does_not_reject_the_other_values(value: str) -> None:
-    decoded = dlde.decode_p1_readout_content(
-        f"1-0:1.7.0(01.000*kW)\r\n1-0:2.7.0({value})\r\n".encode()
-    )
-
-    assert decoded["active_power_import"] == 1000
-
-
 def test_unit_with_a_space_is_read() -> None:
     assert _decoded_line("1-0:1.7.0(1.5* kW)")["active_power_import"] == 1500
 
@@ -1072,51 +1075,12 @@ def test_value_with_more_digits_than_the_format_allows_is_scaled_exactly() -> No
     assert type(decoded["active_power_import"]) is float
 
 
-@pytest.mark.parametrize(
-    "line",
-    [
-        pytest.param("0-0:1.0.0(20240111 09:35:00)", id="time in another format"),
-        pytest.param("0-0:1.0.0(2402292500)", id="time that does not exist"),
-        pytest.param("F.F(00000000)", id="address with letters"),
-    ],
-)
-def test_unreadable_line_does_not_reject_the_other_values(line: str) -> None:
-    decoded = dlde.decode_p1_readout_content(
-        f"{line}\r\n1-0:1.7.0(00.500*kW)\r\n".encode()
-    )
-
-    assert decoded == {"active_power_import": 500}
-
-
-def test_unreadable_line_is_logged_at_debug_level(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    with caplog.at_level(logging.DEBUG, logger="han.dlde"):
-        dlde.decode_p1_readout_content(b"F.F(00000000)\r\n1-0:1.7.0(00.500*kW)\r\n")
-
-    (record,) = [r for r in caplog.records if "F.F" in r.getMessage()]
-    assert record.levelno == logging.DEBUG
-
-
 def test_reader_keeps_a_readout_as_long_as_dsmr_5_allows() -> None:
     # DSMR P1 5.0.2, 6.1: 115200 baud and the whole telegram within 1 s, that is about
     # 11 520 characters.
     readout = p1_readout_of_length(11_520)
 
     assert valid_bytes(ModeDReader().read(readout)) == [readout]
-
-
-def test_line_with_several_values_is_logged_at_debug_level(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    with caplog.at_level(logging.DEBUG, logger="han.dlde"):
-        decoded = dlde.decode_p1_readout_content(
-            b"1-0:1.6.0(250903174500S)(02.398*kW)\r\n1-0:1.7.0(00.500*kW)\r\n"
-        )
-
-    assert decoded == {"active_power_import": 500}
-    (record,) = [r for r in caplog.records if "1-0:1.6.0" in r.getMessage()]
-    assert record.levelno == logging.DEBUG
 
 
 def test_line_of_an_m_bus_device_is_logged_at_debug_level(
@@ -1128,3 +1092,12 @@ def test_line_of_an_m_bus_device_is_logged_at_debug_level(
     (record,) = [r for r in caplog.records if "0-1:96.1.0" in r.getMessage()]
     assert record.levelno == logging.DEBUG
     assert "M-Bus" in record.getMessage()
+
+
+def test_of_several_lines_with_the_same_key_the_last_is_kept() -> None:
+    # The second line is the identifier of an M-Bus device (DSMR P1 5.0.2, 6.12).
+    decoded = dlde.decode_p1_readout_content(
+        b"0-0:96.1.0(4B3845)\r\n0-1:96.1.0(323232)\r\n"
+    )
+
+    assert decoded == {"meter_id": "323232"}

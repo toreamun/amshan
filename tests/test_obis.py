@@ -67,18 +67,9 @@ class TestToTupple:
 @pytest.mark.parametrize(
     ("groups", "expected"),
     [
-        pytest.param(
-            (None, 0, 1, 8, 1, None),
-            "0:1.8.1",
-        ),
-        pytest.param(
-            (1, 1, 1, 8, 1, None),
-            "1-1:1.8.1",
-        ),
-        pytest.param(
-            (None, None, 1, 8, 0, None),
-            "1.8.0",
-        ),
+        ((None, 0, 1, 8, 1, None), "0:1.8.1"),
+        ((1, 1, 1, 8, 1, None), "1-1:1.8.1"),
+        ((None, None, 1, 8, 0, None), "1.8.0"),
     ],
 )
 def test_obis_reduced_string(groups: tuple[int | None, ...], expected: str) -> None:

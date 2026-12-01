@@ -17,16 +17,21 @@ and data lines without address or value are skipped.
 
 A value with a known unit (in any case, and with spaces around it) is decoded as a
 number in W, Wh, VA, VAh, var, varh, V or A: a value in kW, kWh, kVA, kVAh, kvar or
-kvarh is multiplied by 1000 exactly. A value in W, Wh, VA, VAh or a kilo unit is an integer when whole, else a
-float (so 0.012 kvar is the integer 12); a value in V, A, var or varh is always a
-float. A value without a known unit is kept as text, except the meter time. A line
-that cannot be read (an address that is not an OBIS code, a time in another format,
-or a value with a known unit that is not a number or is too large for a float) is
-left out and logged at debug level, so the other values of the readout are kept.
+kvarh is multiplied by 1000 exactly. A value in W, Wh, VA, VAh or a kilo unit is an
+integer when whole, else a float (so 0.012 kvar is the integer 12); a value in V, A,
+var or varh is always a float. A value without a known unit is kept as text, except
+the meter time.
 
-Only data lines with exactly one value are decoded. When none can be read,
-decode_p1_readout_content raises ValueError, while decode_p1_readout still gives the
-manufacturer, and the meter type when there is one, from the identification line.
+Only data lines with exactly one value are decoded. A data line that cannot be read
+(several values, an address that is not an OBIS code, a time in another format, or a
+value with a known unit that is not a number or is too large for a float) is left out
+and logged at debug level, so the other values of the readout are kept; a line that
+cannot be split into address and values (a missing ")") still rejects the readout.
+Values are keyed by the groups C.D.E of their OBIS code, so of several lines with the
+same key, such as the lines of M-Bus devices in DSMR, the last is kept. When no line
+can be read, decode_p1_readout_content raises ValueError, while decode_p1_readout still
+gives the manufacturer, and the meter type when there is one, from the identification
+line.
 
 See docs/references.md for the documents referred to.
 """
@@ -431,16 +436,8 @@ def _decode_parsed(
     decoded: dict[str, str | int | float | datetime] = {}
 
     for item in parsed:
-        # Lines with several values, like the power failure log
-        # 1-0:99.97.0(2)(0-0:96.7.19)(TST)(value*s)... or a gas reading with its time
-        # stamp (DSMR P1 4.2.2, 5.10 and 5.11), are not decoded, but logged.
-        if len(item.values) != 1:
-            _LOGGER.debug(
-                "P1 line %s not decoded: it has %d values", item, len(item.values)
-            )
-            continue
-        # A line that cannot be read is left out, so that the other values of the
-        # readout are kept.
+        # A line that cannot be read is left out and logged, so that the other values
+        # of the readout are kept.
         try:
             element_name, value = _decode_item(item)
         except ValueError as ex:
@@ -452,28 +449,36 @@ def _decode_parsed(
 
 
 def _decode_item(item: DataSet) -> tuple[str, str | int | float | datetime]:
-    """Return the name and value of a data line with one value, or raise ValueError."""
+    """Return the name and value of a data line, or raise ValueError."""
+    # Lines with several values, like the power failure log
+    # 1-0:99.97.0(2)(0-0:96.7.19)(TST)(value*s)... or a gas reading with its time stamp
+    # (DSMR P1 4.2.2, 5.10 and 5.11), are not decoded.
+    if len(item.values) != 1:
+        msg = f"it has {len(item.values)} values"
+        raise ValueError(msg)
+    (data,) = item.values
     obis = Obis.from_string(item.address)
     obis_group_cdr = obis.to_group_cdr_str()
     element_name = obis_map.obis_name_map.get(obis_group_cdr, obis_group_cdr)
     if obis.a == 0 and obis.b:
         # In DSMR, an abstract object with group B 1 to 4 belongs to an M-Bus device,
         # such as a gas meter (DSMR P1 5.0.2, 6.12 and the example in 6.13). The key
-        # has no group B, so the value takes the field of the meter itself.
+        # has no group B, so the value takes the field of the meter itself, and of
+        # several lines with the same key the last is kept.
         _LOGGER.debug(
             "P1 line %s is of M-Bus device %d, keyed as %s", item, obis.b, element_name
         )
 
-    unit = item.values[0].unit.strip().lower() if item.values[0].unit else None
+    unit = data.unit.strip().lower() if data.unit else None
     value: str | int | float | datetime
     if unit in ("v", "a", "var", "varh"):
-        value = _finite_float(item.values[0].value)
+        value = _finite_float(data.value)
     elif factor := _FACTOR_TO_BASE_UNIT.get(unit or ""):
-        value = _scaled(item.values[0].value, factor)
+        value = _scaled(data.value, factor)
     elif obis_group_cdr == "1.0.0":
-        value = _parse_p1_datetime(item.values[0].value)
+        value = _parse_p1_datetime(data.value)
     else:
-        value = item.values[0].value
+        value = data.value
     return element_name, value
 
 
