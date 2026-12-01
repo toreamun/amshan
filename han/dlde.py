@@ -53,9 +53,11 @@ START_CHARACTER_HEX = 0x2F
 END_CHARACTER_HEX = 0x21
 LF_CHARACTER = 0x0A
 # Longest readout, and longest line without line feed, that the P1 reader keeps. Longer
-# is noise or a readout whose end line was lost, and is discarded. Readouts are much
-# shorter: the example in DSMR P1 4.2.2, 5.13 is about 1100 bytes.
-MAX_BUFFER_LENGTH = 8191
+# is noise or a readout whose end line was lost, and is discarded. A readout can be
+# about 11 520 characters: DSMR P1 5.0.2, 6.1 requires 115200 baud and the whole
+# telegram within one second (with 10 bits a character). The example in
+# DSMR P1 4.2.2, 5.13 is about 1100 bytes.
+MAX_BUFFER_LENGTH = 16383
 
 
 # Identification line: "/", the manufacturer's three letter FLAG ID, a digit (5 in
@@ -432,15 +434,16 @@ def _decode_parsed(
         # Lines with several values, like the power failure log
         # 1-0:99.97.0(2)(0-0:96.7.19)(TST)(value*s)... or a gas reading with its time
         # stamp (DSMR P1 4.2.2, 5.10 and 5.11), are not decoded.
-        if len(item.values) == 1:
-            # A line that cannot be read is left out, so that the other values of
-            # the readout are kept.
-            try:
-                element_name, value = _decode_item(item)
-            except ValueError as ex:
-                _LOGGER.debug("P1 line %s not decoded: %s", item, ex)
-                continue
-            decoded[element_name] = value
+        if len(item.values) != 1:
+            continue
+        # A line that cannot be read is left out, so that the other values of the
+        # readout are kept.
+        try:
+            element_name, value = _decode_item(item)
+        except ValueError as ex:
+            _LOGGER.debug("P1 line %s not decoded: %s", item, ex)
+            continue
+        decoded[element_name] = value
 
     return decoded
 
