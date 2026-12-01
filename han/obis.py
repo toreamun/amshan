@@ -31,7 +31,7 @@ OBIS_PATTERN_BOTH = (
 _obis_pattern: Pattern[str] = compile_regex(OBIS_PATTERN_BOTH)
 
 ObisTupple = tuple[int | None, int | None, int, int, int | None, int | None]
-"""6 part tupple value of all elements in oder A, B, C, D, E, and F."""
+"""6 part tupple value of all elements in order A, B, C, D, E, and F."""
 
 
 def to_obis_tupple(
@@ -157,7 +157,7 @@ class Obis:
         return self._groups
 
     def to_reduced_str(self) -> str:
-        """To redused obis code format."""
+        """Return the OBIS code in reduced form, with every group that is given (also 0)."""
         obis_code = ""
         if self._groups[0] is not None:
             obis_code += f"{self._groups[0]}-"
@@ -186,7 +186,7 @@ class Obis:
         return hash(self._groups)
 
     def __str__(self) -> str:
-        """Return OBIS code as 6 part string."""
+        """Return the OBIS code with all six groups, or in reduced form when a group is not given."""
         if None not in self._groups:
             return f"{self._groups[0]}.{self._groups[1]}.{self._groups[2]}.{self._groups[3]}.{self._groups[4]}.{self._groups[5]}"
 
@@ -202,7 +202,7 @@ class Obis:
         return Obis(to_obis_tupple(obis_code))
 
     def filter_group_cde(self) -> Obis:
-        """Filter out group C, D and E."""
+        """Keep only groups C, D and E."""
         return Obis(
             (None, None, self._groups[2], self._groups[3], self._groups[4], None)
         )
