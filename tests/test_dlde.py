@@ -1117,3 +1117,15 @@ def test_line_with_several_values_is_logged_at_debug_level(
     assert decoded == {"active_power_import": 500}
     (record,) = [r for r in caplog.records if "1-0:1.6.0" in r.getMessage()]
     assert record.levelno == logging.DEBUG
+
+
+@pytest.mark.xfail(strict=True, reason="lines of M-Bus devices are not logged")
+def test_line_of_an_m_bus_device_is_logged_at_debug_level(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.DEBUG, logger="han.dlde"):
+        dlde.decode_p1_readout_content(b"0-0:96.1.1(4B3845)\r\n0-1:96.1.0(323232)\r\n")
+
+    (record,) = [r for r in caplog.records if "0-1:96.1.0" in r.getMessage()]
+    assert record.levelno == logging.DEBUG
+    assert "M-Bus" in record.getMessage()
