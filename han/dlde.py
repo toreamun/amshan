@@ -433,8 +433,11 @@ def _decode_parsed(
     for item in parsed:
         # Lines with several values, like the power failure log
         # 1-0:99.97.0(2)(0-0:96.7.19)(TST)(value*s)... or a gas reading with its time
-        # stamp (DSMR P1 4.2.2, 5.10 and 5.11), are not decoded.
+        # stamp (DSMR P1 4.2.2, 5.10 and 5.11), are not decoded, but logged.
         if len(item.values) != 1:
+            _LOGGER.debug(
+                "P1 line %s not decoded: it has %d values", item, len(item.values)
+            )
             continue
         # A line that cannot be read is left out, so that the other values of the
         # readout are kept.

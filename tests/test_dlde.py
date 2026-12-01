@@ -1106,7 +1106,6 @@ def test_reader_keeps_a_readout_as_long_as_dsmr_5_allows() -> None:
     assert valid_bytes(ModeDReader().read(readout)) == [readout]
 
 
-@pytest.mark.xfail(strict=True, reason="lines with several values are not logged")
 def test_line_with_several_values_is_logged_at_debug_level(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
