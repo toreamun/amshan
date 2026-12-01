@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-import sys
 import typing
 import warnings
 from collections.abc import Awaitable
@@ -478,12 +477,6 @@ class TestConnectionManager:
             warnings.simplefilter("error", DeprecationWarning)
             manager._update_connection_lost_circuit_breaker()
 
-    @pytest.mark.xfail(
-        sys.version_info >= (3, 14),
-        strict=True,
-        raises=DeprecationWarning,
-        reason="asyncio.iscoroutinefunction() is deprecated from Python 3.14",
-    )
     @pytest.mark.filterwarnings("error::DeprecationWarning")
     def test_creating_a_manager_gives_no_deprecation_warning(self) -> None:
         ConnectionManager(FakeConnections().factory)

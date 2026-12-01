@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import inspect
 import logging
 from abc import ABCMeta, abstractmethod
 from asyncio import (
@@ -15,7 +16,6 @@ from asyncio import (
     Task,
     current_task,
     ensure_future,
-    iscoroutinefunction,
     shield,
     sleep,
     wait,
@@ -341,7 +341,7 @@ class ConnectionManager:
 
         :param connection_factory: A factory function that returns a Transport and SmartMeterProtocol tuple.
         """
-        if not iscoroutinefunction(connection_factory):
+        if not inspect.iscoroutinefunction(connection_factory):
             raise ValueError("Factory must be awaitable.")
 
         self._connection_factory: AsyncConnectionFactory = connection_factory
