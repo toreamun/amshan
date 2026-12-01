@@ -85,8 +85,5 @@ def test_obis_reduced_string(groups: tuple[int | None, ...], expected: str) -> N
     assert Obis(groups).to_reduced_str() == expected  # type: ignore[arg-type]
 
 
-@pytest.mark.xfail(
-    reason="str(Obis) is not the full code when a group is 0", strict=True
-)
 def test_obis_str_with_zero_group() -> None:
     assert str(Obis.from_string("1.0.1.8.0.255")) == "1.0.1.8.0.255"

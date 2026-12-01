@@ -187,7 +187,7 @@ class Obis:
 
     def __str__(self) -> str:
         """Return OBIS code as 6 part string."""
-        if all(self._groups):
+        if all(group is not None for group in self._groups):
             return f"{self._groups[0]}.{self._groups[1]}.{self._groups[2]}.{self._groups[3]}.{self._groups[4]}.{self._groups[5]}"
 
         return self.to_reduced_str()
