@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import datetime
 import inspect
 import logging
 from abc import ABCMeta, abstractmethod
@@ -21,6 +20,7 @@ from asyncio import (
     wait,
 )
 from collections.abc import Awaitable, Callable, Sequence
+from time import monotonic
 from typing import Any, ClassVar
 
 from han.common import MeterMessageBase, MeterReaderBase
@@ -373,7 +373,7 @@ class ConnectionManager:
         self.connection_lost_back_off_sleep_sec: int = (
             ConnectionManager.DEFAULT_CONNECTION_LOST_BACK_OFF_SLEEP_SEC
         )
-        self._connection_lost_last_time: datetime.datetime | None = None
+        self._connection_lost_last_time: float | None = None
         self._connection_lost_sleep_before_reconnect: bool = False
 
     def close(self) -> None:
@@ -522,11 +522,12 @@ class ConnectionManager:
         return True
 
     def _update_connection_lost_circuit_breaker(self) -> None:
-        now = datetime.datetime.utcnow()  # noqa: DTZ003 - only measures elapsed time
-        if self._connection_lost_last_time:
-            delta = now - self._connection_lost_last_time
+        # A monotonic clock: the wall clock may jump, such as when NTP sets it.
+        now = monotonic()
+        if self._connection_lost_last_time is not None:
             self._connection_lost_sleep_before_reconnect = (
-                delta.total_seconds() < self.connection_lost_back_off_threshold
+                now - self._connection_lost_last_time
+                < self.connection_lost_back_off_threshold
             )
         self._connection_lost_last_time = now
 

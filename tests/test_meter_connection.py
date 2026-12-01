@@ -351,11 +351,6 @@ def held_sleep(monkeypatch: pytest.MonkeyPatch) -> HeldSleep:
     return held
 
 
-WALL_CLOCK = pytest.mark.xfail(
-    strict=True, raises=AssertionError, reason="measured with the wall clock"
-)
-
-
 class TestConnectionManager:
     """ConnectionManager."""
 
@@ -427,17 +422,11 @@ class TestConnectionManager:
     @pytest.mark.parametrize(
         ("ticks", "threshold", "backs_off"),
         [
-            pytest.param(
-                range(0, 1000, 100), 5, False, id="far apart", marks=WALL_CLOCK
-            ),
+            pytest.param(range(0, 1000, 100), 5, False, id="far apart"),
             pytest.param([0, 1], 5, True, id="close together from 0"),
-            pytest.param(
-                [0, 5], 5, False, id="just the threshold apart", marks=WALL_CLOCK
-            ),
+            pytest.param([0, 5], 5, False, id="just the threshold apart"),
             pytest.param([0, 10], 50, True, id="within a threshold of 50"),
-            pytest.param(
-                [0, 3], 1, False, id="beyond a threshold of 1", marks=WALL_CLOCK
-            ),
+            pytest.param([0, 3], 1, False, id="beyond a threshold of 1"),
         ],
     )
     async def test_time_between_losses_is_measured_with_the_monotonic_clock(
@@ -450,9 +439,7 @@ class TestConnectionManager:
     ) -> None:
         # time.monotonic() at each loss; 0 is a time like any other.
         clock = iter(ticks)
-        monkeypatch.setattr(
-            meter_connection, "monotonic", lambda: next(clock), raising=False
-        )
+        monkeypatch.setattr(meter_connection, "monotonic", lambda: next(clock))
         connections = FakeConnections()
         manager = ConnectionManager(connections.factory)
         manager.connection_lost_back_off_threshold = threshold
@@ -467,9 +454,6 @@ class TestConnectionManager:
         expected = [manager.connection_lost_back_off_sleep_sec] if backs_off else []
         assert sleeps == expected
 
-    @pytest.mark.xfail(
-        strict=True, raises=DeprecationWarning, reason="datetime.utcnow() is deprecated"
-    )
     def test_measuring_a_loss_gives_no_deprecation_warning(self) -> None:
         manager = ConnectionManager(FakeConnections().factory)
 
