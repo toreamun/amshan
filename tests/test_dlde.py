@@ -1066,3 +1066,35 @@ def test_value_with_more_digits_than_the_format_allows_is_scaled_exactly() -> No
     decoded = _decoded_line(f"1-0:1.7.0(0.{'9' * 45}*kW)")
 
     assert type(decoded["active_power_import"]) is float
+
+
+@pytest.mark.xfail(
+    raises=ValueError, strict=True, reason="one unreadable line rejects the readout"
+)
+@pytest.mark.parametrize(
+    "line",
+    [
+        pytest.param("0-0:1.0.0(20240111 09:35:00)", id="time in another format"),
+        pytest.param("0-0:1.0.0(2402292500)", id="time that does not exist"),
+        pytest.param("F.F(00000000)", id="address with letters"),
+    ],
+)
+def test_unreadable_line_does_not_reject_the_other_values(line: str) -> None:
+    decoded = dlde.decode_p1_readout_content(
+        f"{line}\r\n1-0:1.7.0(00.500*kW)\r\n".encode()
+    )
+
+    assert decoded == {"active_power_import": 500}
+
+
+@pytest.mark.xfail(
+    raises=ValueError, strict=True, reason="one unreadable line rejects the readout"
+)
+def test_unreadable_line_is_logged_at_debug_level(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.DEBUG, logger="han.dlde"):
+        dlde.decode_p1_readout_content(b"F.F(00000000)\r\n1-0:1.7.0(00.500*kW)\r\n")
+
+    (record,) = [r for r in caplog.records if "F.F" in r.getMessage()]
+    assert record.levelno == logging.DEBUG
