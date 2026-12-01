@@ -869,7 +869,7 @@ def test_kilo_unit_is_scaled_exactly(line: str, name: str, expected: int) -> Non
     assert type(decoded[name]) is int
 
 
-def test_every_kilowatt_up_to_ten_with_three_decimals_is_whole_watts() -> None:
+def test_every_kilowatt_below_ten_with_three_decimals_is_whole_watts() -> None:
     wrong = [
         watts
         for watts in range(10_000)
@@ -937,8 +937,12 @@ def test_autodecoder_gives_the_identification_of_a_readout_without_values(
 
 
 def test_content_with_only_lines_with_several_values_is_rejected() -> None:
+    content = b"0-1:24.2.1(201231235959W)(00123.456*m3)\r\n"
+    (line,) = dlde.parse_p1_readout_content(content)
+    assert len(line.values) == 2
+
     with pytest.raises(ValueError, match="no values"):
-        dlde.decode_p1_readout_content(b"0-1:24.2.1(201231235959W)(00123.456*m3)\r\n")
+        dlde.decode_p1_readout_content(content)
 
 
 def _decoded_line(line: str) -> dict[str, object]:
@@ -949,13 +953,15 @@ def _decoded_line(line: str) -> dict[str, object]:
     "value",
     ["abc*kW", "*kW", "*W", "nan*kW", "snan*kW", "inf*W", "-inf*kWh", "1e999*kWh"],
 )
-def test_value_with_power_unit_that_is_not_a_number_is_rejected(value: str) -> None:
+def test_value_with_power_unit_that_is_not_a_finite_number_is_rejected(
+    value: str,
+) -> None:
     with pytest.raises(ValueError, match="Not a number"):
         _decoded_line(f"1-0:1.7.0({value})")
 
 
 @pytest.mark.parametrize("value", ["1e999999*kW", "1e1000000*W", "-1e999999*kWh"])
-def test_number_beyond_the_decimal_range_is_rejected(value: str) -> None:
+def test_result_beyond_the_decimal_range_is_rejected(value: str) -> None:
     with pytest.raises(ValueError, match="Not a number"):
         _decoded_line(f"1-0:1.7.0({value})")
 
@@ -978,7 +984,7 @@ def test_voltage_current_or_var_that_is_not_a_finite_number_is_rejected(
         ("1-0:3.8.0(0000123*varh)", "reactive_power_import_total"),
     ],
 )
-def test_volt_ampere_and_var_stay_floats(line: str, name: str) -> None:
+def test_voltage_current_var_and_varh_are_floats(line: str, name: str) -> None:
     assert type(_decoded_line(line)[name]) is float
 
 
@@ -1042,12 +1048,14 @@ def test_unit_with_a_space_is_read() -> None:
 
 
 def test_scaling_does_not_depend_on_the_decimal_context() -> None:
+    # With a precision of 3 in the context of the caller, 1023 would be 1.02E+3.
     with decimal.localcontext() as context:
         context.prec = 3
         assert _decoded_line("1-0:1.7.0(0001.023*kW)")["active_power_import"] == 1023
 
 
 def test_value_with_many_digits_just_off_a_whole_number_is_a_float() -> None:
+    # 29 nines times 1000 needs 32 digits; the default precision of 28 rounds it up.
     decoded = _decoded_line("1-0:1.7.0(0.99999999999999999999999999999*kW)")
 
     assert type(decoded["active_power_import"]) is float

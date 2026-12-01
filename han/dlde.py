@@ -15,14 +15,17 @@ documents its exceptions: for example the transfer speed does not conform to mod
 format, so the reader and decoder are lenient: a readout without CRC is accepted,
 and data lines without address or value are skipped.
 
-A value with a known unit is decoded as a number in W, Wh, VA, VAh, var, varh, V or A:
-a value in kW, kWh, kVA, kVAh, kvar or kvarh is multiplied by 1000 exactly. A value in
-W, Wh, VA, VAh or a kilo unit is an integer when whole, else a float (so 0.012 kvar is
-the integer 12); a value in V, A, var or varh is always a float. A value with such a
-unit that is not a number within the float range rejects the readout. A value without
-a known unit is kept as text, except the meter time. Content with no value that can
-be decoded is rejected, but a whole readout then gives the manufacturer and type from
-its identification line.
+A value with a known unit (in any case) is decoded as a number in W, Wh, VA, VAh, var,
+varh, V or A: a value in kW, kWh, kVA, kVAh, kvar or kvarh is multiplied by 1000
+exactly. A value in W, Wh, VA, VAh or a kilo unit is an integer when whole, else a
+float (so 0.012 kvar is the integer 12); a value in V, A, var or varh is always a
+float. A value with such a unit that is not a number, or too large for a float,
+rejects the readout. A value without a known unit is kept as text, except the meter
+time.
+
+Only data lines with exactly one value are decoded. When none is,
+decode_p1_readout_content raises ValueError, while decode_p1_readout still gives the
+manufacturer, and the meter type when there is one, from the identification line.
 
 See docs/references.md for the documents referred to.
 """
@@ -403,7 +406,8 @@ def parse_p1_readout_content(
 
 
 # Units of active and apparent power and energy, and of kilo reactive power and energy,
-# with the factor to the unit given in the result: W, Wh, VA, VAh, var or varh.
+# with the factor to the unit given in the result: W, Wh, VA, VAh, var or varh. V, A,
+# var and varh are not here: they are always floats (see _decode_parsed).
 _FACTOR_TO_BASE_UNIT = {
     "w": 1,
     "wh": 1,
@@ -453,9 +457,11 @@ def _decode_parsed(
 
 
 def _scaled(text: str, factor: int) -> int | float:
-    """Return a number in the readout multiplied by the factor, exactly.
+    """Return the number in text multiplied by factor.
 
-    The result is an integer when it is whole (0001.023 kW is 1023 W), else a float.
+    The multiplication is done in decimal without rounding; the result is an integer
+    when it is whole (0001.023 kW is 1023 W), else the nearest float. Raise ValueError
+    when text is not a number or the result is too large for a float.
     """
     try:
         # Decimal arithmetic is rounded to the precision of the current context, which
@@ -473,8 +479,15 @@ def _scaled(text: str, factor: int) -> int | float:
 
 
 def _finite_float(text: str) -> float:
-    """Return a number in the readout as a float, rejecting nan and infinity."""
-    value = float(text)
+    """Return the number in text as a float.
+
+    Raise ValueError when text is not a number, is nan or infinity, or is too large for
+    a float.
+    """
+    try:
+        value = float(text)
+    except ValueError as ex:
+        raise ValueError(f"Not a number: {text!r}") from ex
     if not math.isfinite(value):
         raise ValueError(f"Not a number in range: {text!r}")
     return value
@@ -485,19 +498,22 @@ def decode_p1_readout_content(
 ) -> dict[str, str | int | float | datetime]:
     """Decode P1 readout content into dictionary.
 
-    Content with no value that can be decoded raises ValueError.
+    Raise ValueError when no data line has exactly one value (lines with several
+    values, such as the power failure log, are not decoded), when the content is not
+    ASCII, or when a value with a known unit is not a number.
     """
     decoded = _decode_parsed(parse_p1_readout_content(content))
     if not decoded:
-        raise ValueError("Readout has no values that can be decoded.")
+        raise ValueError("Content has no values that can be decoded.")
     return decoded
 
 
 def decode_p1_readout(readout: DataReadout) -> dict[str, str | int | float | datetime]:
     """Decode P1 readout into dictionary.
 
-    The identification line gives the manufacturer and meter type, also when no data
-    line gives a value: such a readout still tells that the meter is there.
+    The identification line gives the manufacturer and, when there is one, the meter
+    type, also when no data line gives a value: such a readout still shows that the
+    meter is there.
     """
     data_sets = parse_p1_readout(readout)
     decoded = _decode_parsed(data_sets)
