@@ -6,7 +6,7 @@ from asyncio import (
     AbstractEventLoop,
     BaseProtocol,
     Queue,
-    get_event_loop,
+    get_running_loop,
 )
 from collections.abc import Sequence
 from typing import Any, cast
@@ -41,7 +41,7 @@ async def create_tcp_message_connection(
     :param kwargs: Passed to the loop.create_connection
     :return: Tuple of transport and protocol
     """
-    loop = loop if loop else get_event_loop()
+    loop = loop if loop else get_running_loop()
     return cast(
         MeterTransportProtocol,
         await loop.create_connection(
@@ -80,7 +80,7 @@ async def create_tcp_message_payload_connection(
     :param kwargs: Passed to the loop.create_connection
     :return: Tuple of transport and protocol
     """
-    loop = loop if loop else get_event_loop()
+    loop = loop if loop else get_running_loop()
     return cast(
         MeterTransportProtocol,
         await loop.create_connection(
