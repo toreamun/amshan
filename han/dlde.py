@@ -26,7 +26,7 @@ Only data lines with exactly one value are decoded. A data line the decoder cann
 is left out and logged, so the other values of the readout are kept. It may be a value
 that is not valid (a value with a known unit that is not a number, or is too large for
 a float), or a format the decoder does not know (several values, an address that is
-not an OBIS code such as F.F, or a time in another format than the one of DSMR). A line
+not an OBIS code such as F.F, or a time in a form the decoder does not know). A line
 of a known field is logged as a warning the first time for that field, any other line
 at debug level. A line that cannot be split into address and values (a missing ")",
 text after the last value, or a value with more than one "*") still rejects the
@@ -387,19 +387,45 @@ class ModeDReader(MeterReaderBase[DataReadout]):
         return None
 
 
+# The meter time forms the P1 decoder reads. DSMR writes YYMMDDhhmmss with an S (DST
+# active) or W (DST not active) suffix (DSMR P1 4.2.2, 5.4). A NES meter writes
+# YYYYMMDD hh:mm:ss; YYYY-MM-DD hh:mm:ss is read too, as other P1 readers read it.
+_P1_TIME_PATTERNS = (
+    regex_compile(
+        r"(?P<yy>\d{2})(?P<month>\d{2})(?P<day>\d{2})"
+        r"(?P<hour>\d{2})(?P<minute>\d{2})(?P<second>\d{2})[SW]?"
+    ),
+    regex_compile(
+        r"(?P<year>\d{4})(?P<month>\d{2})(?P<day>\d{2}) "
+        r"(?P<hour>\d{2}):(?P<minute>\d{2}):(?P<second>\d{2})"
+    ),
+    regex_compile(
+        r"(?P<year>\d{4})-(?P<month>\d{2})-(?P<day>\d{2}) "
+        r"(?P<hour>\d{2}):(?P<minute>\d{2}):(?P<second>\d{2})"
+    ),
+)
+
+
 def _parse_p1_datetime(value: str) -> datetime:
-    """Parse P1 date time string to datetime."""
-    # P1 time is local time as YYMMDDhhmmss with an S (DST active) or W (DST not
-    # active) suffix (DSMR P1 4.2.2, 5.4). The suffix is ignored and a naive
-    # datetime is returned.
-    return datetime(  # noqa: DTZ001 - naive by design, see above
-        2000 + int(value[0:2]),
-        int(value[2:4]),
-        int(value[4:6]),
-        int(value[6:8]),
-        int(value[8:10]),
-        int(value[10:12]),
-    )
+    """Parse a P1 meter time to a naive datetime (local time, no time zone).
+
+    The forms are in _P1_TIME_PATTERNS; the DSMR suffix is ignored. Another form, or a
+    date or time that does not exist, raises ValueError.
+    """
+    for pattern in _P1_TIME_PATTERNS:
+        if match := pattern.fullmatch(value):
+            parts = match.groupdict()
+            year = int(parts["year"]) if "year" in parts else 2000 + int(parts["yy"])
+            return datetime(  # noqa: DTZ001 - naive by design, see above
+                year,
+                int(match["month"]),
+                int(match["day"]),
+                int(match["hour"]),
+                int(match["minute"]),
+                int(match["second"]),
+            )
+    msg = f"Not a P1 time: {value!r}"
+    raise ValueError(msg)
 
 
 def parse_p1_readout(
