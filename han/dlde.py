@@ -19,6 +19,8 @@ A value with a known unit is decoded as a number in W, Wh, VA, VAh, var, varh, V
 a value in kW, kWh, kVA, kVAh, kvar or kvarh is multiplied by 1000 exactly. Power and
 energy in watts and volt-amperes are integers when whole, else floats; voltage,
 current, var and varh are floats. A value without a known unit is kept as text.
+Content with no value that can be decoded is rejected, but a whole readout then gives
+the manufacturer and type from its identification line.
 
 See docs/references.md for the documents referred to.
 """
@@ -466,15 +468,22 @@ def _scaled(text: str, factor: int) -> int | float:
 def decode_p1_readout_content(
     content: bytes,
 ) -> dict[str, str | int | float | datetime]:
-    """Decode P1 readout content into dictionary."""
-    parsed = parse_p1_readout_content(content)
-    if not parsed:
-        raise ValueError("Content cotains no readout data.")
-    return _decode_parsed(parsed)
+    """Decode P1 readout content into dictionary.
+
+    Content with no value that can be decoded raises ValueError.
+    """
+    decoded = _decode_parsed(parse_p1_readout_content(content))
+    if not decoded:
+        raise ValueError("Readout has no values that can be decoded.")
+    return decoded
 
 
 def decode_p1_readout(readout: DataReadout) -> dict[str, str | int | float | datetime]:
-    """Decode P1 readout into dictionary."""
+    """Decode P1 readout into dictionary.
+
+    The identification line gives the manufacturer and meter type, also when no data
+    line gives a value: such a readout still tells that the meter is there.
+    """
     data_sets = parse_p1_readout(readout)
     decoded = _decode_parsed(data_sets)
 
