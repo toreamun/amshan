@@ -978,8 +978,8 @@ LINES_LEFT_OUT = [
         for value in ("nan*V", "inf*A", "1e999*var", "-inf*varh")
     ),
     pytest.param(
-        "0-0:1.0.0(20240111 09:35:00)",
-        "invalid literal",
+        "0-0:1.0.0(11.01.2024 09:35)",
+        "Not a P1 time",
         WARNING,
         id="time in another format",
     ),
@@ -1206,13 +1206,18 @@ def test_other_line_that_cannot_be_read_stays_at_debug_level(
     assert _levels(caplog, line[: line.index("(")]) == [logging.DEBUG] * 2
 
 
-@pytest.mark.xfail(strict=True, reason="only the DSMR time format is read")
 @pytest.mark.parametrize(
     "value",
-    ["20240111 09:35:00", "2024-01-11 09:35:00"],
-    ids=["NES", "with dashes"],
+    [
+        "20240111 09:35:00",
+        "2024-01-11 09:35:00",
+        "240111093500",
+        "240111093500W",
+        "240111093500S",
+    ],
+    ids=["NES", "with dashes", "DSMR without suffix", "DSMR winter", "DSMR summer"],
 )
-def test_meter_time_without_dst_suffix_is_read_as_naive_local_time(value: str) -> None:
+def test_meter_time_is_read_as_naive_local_time(value: str) -> None:
     decoded = dlde.decode_p1_readout_content(
         f"0-0:1.0.0({value})\r\n1-0:1.7.0(00.500*kW)\r\n".encode()
     )
@@ -1223,7 +1228,6 @@ def test_meter_time_without_dst_suffix_is_read_as_naive_local_time(value: str) -
     assert meter_time.tzinfo is None
 
 
-@pytest.mark.xfail(strict=True, reason="only the DSMR time format is read")
 def test_nes_readout_gives_the_meter_time() -> None:
     readout = DataReadout(
         frames.p1_readout(
@@ -1235,3 +1239,35 @@ def test_nes_readout_gives_the_meter_time() -> None:
 
     assert decoded is not None
     assert decoded["meter_datetime"] == datetime(2024, 1, 11, 9, 35)
+
+
+@pytest.mark.parametrize(
+    ("value", "reason"),
+    [
+        ("240111093500X", "Not a P1 time"),
+        ("240111093500WW", "Not a P1 time"),
+        ("24011109350W", "Not a P1 time"),
+        ("240111093500w", "Not a P1 time"),
+        ("2024-0111 09:35:00", "Not a P1 time"),
+        ("202401-11 09:35:00", "Not a P1 time"),
+        ("2024-01-11T09:35:00", "Not a P1 time"),
+        ("20240111 09:35", "Not a P1 time"),
+        ("20241311 09:35:00", "month"),
+        ("2024-02-30 09:35:00", "day"),
+        ("241311093500W", "month"),
+        ("20240111 24:00:00", "hour"),
+    ],
+)
+def test_meter_time_in_another_form_or_that_does_not_exist_is_left_out(
+    value: str, reason: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.DEBUG, logger="han.dlde"):
+        decoded = dlde.decode_p1_readout_content(
+            f"0-0:1.0.0({value})\r\n1-0:1.7.0(00.500*kW)\r\n".encode()
+        )
+
+    assert decoded == {"active_power_import": 500}
+    assert any(
+        "0-0:1.0.0" in r.getMessage() and reason in r.getMessage()
+        for r in caplog.records
+    )
