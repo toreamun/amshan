@@ -1096,3 +1096,26 @@ def test_unreadable_line_is_logged_at_debug_level(
 
     (record,) = [r for r in caplog.records if "F.F" in r.getMessage()]
     assert record.levelno == logging.DEBUG
+
+
+@pytest.mark.xfail(strict=True, reason="the reader keeps at most 8191 bytes")
+def test_reader_keeps_a_readout_as_long_as_dsmr_5_allows() -> None:
+    # DSMR P1 5.0.2, 6.1: 115200 baud and the whole telegram within 1 s, that is about
+    # 11 520 characters.
+    readout = p1_readout_of_length(11_520)
+
+    assert valid_bytes(ModeDReader().read(readout)) == [readout]
+
+
+@pytest.mark.xfail(strict=True, reason="lines with several values are not logged")
+def test_line_with_several_values_is_logged_at_debug_level(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.DEBUG, logger="han.dlde"):
+        decoded = dlde.decode_p1_readout_content(
+            b"1-0:1.6.0(250903174500S)(02.398*kW)\r\n1-0:1.7.0(00.500*kW)\r\n"
+        )
+
+    assert decoded == {"active_power_import": 500}
+    (record,) = [r for r in caplog.records if "1-0:1.6.0" in r.getMessage()]
+    assert record.levelno == logging.DEBUG
