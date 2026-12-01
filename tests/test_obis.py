@@ -70,17 +70,14 @@ class TestToTupple:
         pytest.param(
             (None, 0, 1, 8, 1, None),
             "0:1.8.1",
-            marks=pytest.mark.xfail(reason="group B=0 is dropped", strict=True),
         ),
         pytest.param(
             (1, 1, 1, 8, 1, None),
             "1-1:1.8.1",
-            marks=pytest.mark.xfail(reason="group A is repeated", strict=True),
         ),
         pytest.param(
             (None, None, 1, 8, 0, None),
             "1.8.0",
-            marks=pytest.mark.xfail(reason="group E=0 is dropped", strict=True),
         ),
     ],
 )

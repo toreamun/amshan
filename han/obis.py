@@ -159,14 +159,14 @@ class Obis:
     def to_reduced_str(self) -> str:
         """To redused obis code format."""
         obis_code = ""
-        if self._groups[0]:
+        if self._groups[0] is not None:
             obis_code += f"{self._groups[0]}-"
-        if self._groups[1]:
-            obis_code += obis_code + f"{self._groups[1]}:"
+        if self._groups[1] is not None:
+            obis_code += f"{self._groups[1]}:"
         obis_code += f"{self._groups[2]}.{self._groups[3]}"
-        if self._groups[4]:
+        if self._groups[4] is not None:
             obis_code += f".{self._groups[4]}"
-        if self._groups[5]:
+        if self._groups[5] is not None:
             obis_code += f"*{self._groups[5]}"
 
         return obis_code
