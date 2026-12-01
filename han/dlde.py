@@ -25,8 +25,9 @@ the meter time.
 Only data lines with exactly one value are decoded. A data line that cannot be read
 (several values, an address that is not an OBIS code, a time in another format, or a
 value with a known unit that is not a number or is too large for a float) is left out
-and logged at debug level, so the other values of the readout are kept; a line that
-cannot be split into address and values (a missing ")") still rejects the readout.
+and logged at debug level, so the other values of the readout are kept. A line that
+cannot be split into address and values (a missing ")", text after the last value, or
+a value with more than one "*") still rejects the readout.
 Values are keyed by the groups C.D.E of their OBIS code, so of several lines with the
 same key, such as the lines of M-Bus devices in DSMR, the last is kept. When no line
 can be read, decode_p1_readout_content raises ValueError, while decode_p1_readout still
@@ -58,10 +59,10 @@ START_CHARACTER_HEX = 0x2F
 END_CHARACTER_HEX = 0x21
 LF_CHARACTER = 0x0A
 # Longest readout, and longest line without line feed, that the P1 reader keeps. Longer
-# is noise or a readout whose end line was lost, and is discarded. A readout can be
-# about 11 520 characters: DSMR P1 5.0.2, 6.1 requires 115200 baud and the whole
-# telegram within one second (with 10 bits a character). The example in
-# DSMR P1 4.2.2, 5.13 is about 1100 bytes.
+# is discarded, as it is most likely noise or a readout whose end line was lost. A readout can be
+# about 11 520 characters: DSMR P1 5.0.2, 6.1 requires 115200 baud, 8N1 (10 bits per
+# character), and the whole telegram within one second; 16383 leaves room above that.
+# The example in DSMR P1 4.2.2, 5.13 is about 1100 bytes.
 MAX_BUFFER_LENGTH = 16383
 
 
@@ -415,7 +416,7 @@ def parse_p1_readout_content(
 
 # Units of active and apparent power and energy, and of kilo reactive power and energy,
 # with the factor to the unit given in the result: W, Wh, VA, VAh, var or varh. V, A,
-# var and varh are not here: they are always floats (see _decode_parsed).
+# var and varh are not here: they are always floats (see _decode_item).
 _FACTOR_TO_BASE_UNIT = {
     "w": 1,
     "wh": 1,
@@ -461,10 +462,11 @@ def _decode_item(item: DataSet) -> tuple[str, str | int | float | datetime]:
     obis_group_cdr = obis.to_group_cdr_str()
     element_name = obis_map.obis_name_map.get(obis_group_cdr, obis_group_cdr)
     if obis.a == 0 and obis.b:
-        # In DSMR, an abstract object with group B 1 to 4 belongs to an M-Bus device,
-        # such as a gas meter (DSMR P1 5.0.2, 6.12 and the example in 6.13). The key
-        # has no group B, so the value takes the field of the meter itself, and of
-        # several lines with the same key the last is kept.
+        # In DSMR, an abstract object with a group B other than 0 (1 to 4) belongs to
+        # an M-Bus device, such as a gas meter (DSMR P1 5.0.2, 6.12 and the example in
+        # 6.13). The key has no group B, so the value is keyed as if it were the
+        # meter's own: of lines with the same C.D.E, the last is kept. (A gas reading
+        # with its time has several values and is left out before this.)
         _LOGGER.debug(
             "P1 line %s is of M-Bus device %d, keyed as %s", item, obis.b, element_name
         )
@@ -525,8 +527,8 @@ def decode_p1_readout_content(
     """Decode P1 readout content into dictionary.
 
     Raise ValueError when no data line with exactly one value can be read (lines with
-    several values, such as the power failure log, are not decoded), or when the
-    content is not ASCII.
+    several values, such as the power failure log, are not decoded), when a data line
+    cannot be split into address and values, or when the content is not ASCII.
     """
     decoded = _decode_parsed(parse_p1_readout_content(content))
     if not decoded:
