@@ -949,29 +949,39 @@ def _decoded_line(line: str) -> dict[str, object]:
     return dict(dlde.decode_p1_readout_content(f"{line}\r\n".encode()))
 
 
+def _assert_left_out(line: str, caplog: pytest.LogCaptureFixture) -> None:
+    """Assert that the line is left out with its reason, and the other value kept."""
+    with caplog.at_level(logging.DEBUG, logger="han.dlde"):
+        decoded = dlde.decode_p1_readout_content(
+            f"{line}\r\n1-0:2.7.0(00.500*kW)\r\n".encode()
+        )
+
+    assert decoded == {"active_power_export": 500}
+    assert any("Not a number" in r.getMessage() for r in caplog.records)
+
+
 @pytest.mark.parametrize(
     "value",
     ["abc*kW", "*kW", "*W", "nan*kW", "snan*kW", "inf*W", "-inf*kWh", "1e999*kWh"],
 )
-def test_value_with_power_unit_that_is_not_a_finite_number_is_rejected(
-    value: str,
+def test_value_with_power_unit_that_is_not_a_finite_number_is_left_out(
+    value: str, caplog: pytest.LogCaptureFixture
 ) -> None:
-    with pytest.raises(ValueError, match="Not a number"):
-        _decoded_line(f"1-0:1.7.0({value})")
+    _assert_left_out(f"1-0:1.7.0({value})", caplog)
 
 
 @pytest.mark.parametrize("value", ["1e999999*kW", "1e1000000*W", "-1e999999*kWh"])
-def test_result_beyond_the_decimal_range_is_rejected(value: str) -> None:
-    with pytest.raises(ValueError, match="Not a number"):
-        _decoded_line(f"1-0:1.7.0({value})")
+def test_result_beyond_the_decimal_range_is_left_out(
+    value: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    _assert_left_out(f"1-0:1.7.0({value})", caplog)
 
 
 @pytest.mark.parametrize("value", ["nan*V", "inf*A", "1e999*var", "-inf*varh"])
-def test_voltage_current_or_var_that_is_not_a_finite_number_is_rejected(
-    value: str,
+def test_voltage_current_or_var_that_is_not_a_finite_number_is_left_out(
+    value: str, caplog: pytest.LogCaptureFixture
 ) -> None:
-    with pytest.raises(ValueError, match="Not a number"):
-        _decoded_line(f"1-0:32.7.0({value})")
+    _assert_left_out(f"1-0:32.7.0({value})", caplog)
 
 
 @pytest.mark.parametrize(
@@ -1028,9 +1038,6 @@ def test_readout_with_one_value_among_lines_without_values_is_decoded() -> None:
     }
 
 
-@pytest.mark.xfail(
-    raises=ValueError, strict=True, reason="one unreadable value rejects the readout"
-)
 @pytest.mark.parametrize("value", ["*W", "abc*kW", "nan*VA"])
 def test_unreadable_value_does_not_reject_the_other_values(value: str) -> None:
     decoded = dlde.decode_p1_readout_content(
@@ -1068,9 +1075,6 @@ def test_value_with_more_digits_than_the_format_allows_is_scaled_exactly() -> No
     assert type(decoded["active_power_import"]) is float
 
 
-@pytest.mark.xfail(
-    raises=ValueError, strict=True, reason="one unreadable line rejects the readout"
-)
 @pytest.mark.parametrize(
     "line",
     [
@@ -1087,9 +1091,6 @@ def test_unreadable_line_does_not_reject_the_other_values(line: str) -> None:
     assert decoded == {"active_power_import": 500}
 
 
-@pytest.mark.xfail(
-    raises=ValueError, strict=True, reason="one unreadable line rejects the readout"
-)
 def test_unreadable_line_is_logged_at_debug_level(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
