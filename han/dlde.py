@@ -452,20 +452,17 @@ def _decode_parsed(
     return decoded
 
 
-# Decimal arithmetic is rounded to the precision of the current context, which the
-# caller may have set (the default is 28 digits). A value is at most 32 characters
-# (IEC 62056-21), so at most 32 digits, and multiplying by 1000 adds at most 4, giving
-# 36; a precision of 40 keeps every digit, whatever the context of the caller.
-_EXACT = Context(prec=40)
-
-
 def _scaled(text: str, factor: int) -> int | float:
     """Return a number in the readout multiplied by the factor, exactly.
 
     The result is an integer when it is whole (0001.023 kW is 1023 W), else a float.
     """
     try:
-        with localcontext(_EXACT):
+        # Decimal arithmetic is rounded to the precision of the current context, which
+        # the caller may have set (the default is 28 digits). A value has at most as
+        # many digits as characters, and multiplying by 1000 adds three, so this
+        # precision keeps every digit whatever the length of the value or the context.
+        with localcontext(Context(prec=len(text) + 3)):
             value = Decimal(text) * factor
     except ArithmeticError as ex:  # not a number, or beyond the Decimal range
         raise ValueError(f"Not a number: {text!r}") from ex
