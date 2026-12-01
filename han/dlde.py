@@ -19,11 +19,12 @@ A value with a known unit (in any case) is decoded as a number in W, Wh, VA, VAh
 varh, V or A: a value in kW, kWh, kVA, kVAh, kvar or kvarh is multiplied by 1000
 exactly. A value in W, Wh, VA, VAh or a kilo unit is an integer when whole, else a
 float (so 0.012 kvar is the integer 12); a value in V, A, var or varh is always a
-float. A value with such a unit that is not a number, or too large for a float,
-rejects the readout. A value without a known unit is kept as text, except the meter
-time.
+float. A value without a known unit is kept as text, except the meter time. A line
+that cannot be read (an address that is not an OBIS code, a time in another format,
+or a value with a known unit that is not a number or is too large for a float) is
+left out and logged at debug level, so the other values of the readout are kept.
 
-Only data lines with exactly one value are decoded. When none is,
+Only data lines with exactly one value are decoded. When none can be read,
 decode_p1_readout_content raises ValueError, while decode_p1_readout still gives the
 manufacturer, and the meter type when there is one, from the identification line.
 
@@ -432,28 +433,35 @@ def _decode_parsed(
         # 1-0:99.97.0(2)(0-0:96.7.19)(TST)(value*s)... or a gas reading with its time
         # stamp (DSMR P1 4.2.2, 5.10 and 5.11), are not decoded.
         if len(item.values) == 1:
-            obis = Obis.from_string(item.address)
-
-            obis_group_cdr = obis.to_group_cdr_str()
-            if obis_group_cdr in obis_map.obis_name_map:
-                element_name = obis_map.obis_name_map[obis_group_cdr]
-            else:
-                element_name = obis_group_cdr
-
-            value: str | int | float | datetime | None = None
-            unit = item.values[0].unit.lower() if item.values[0].unit else None
-            if unit in ("v", "a", "var", "varh"):
-                value = _finite_float(item.values[0].value)
-            elif factor := _FACTOR_TO_BASE_UNIT.get(unit or ""):
-                value = _scaled(item.values[0].value, factor)
-            elif obis.to_group_cdr_str() == "1.0.0":
-                value = _parse_p1_datetime(item.values[0].value)
-            else:
-                value = item.values[0].value
-
+            # A line that cannot be read is left out, so that the other values of
+            # the readout are kept.
+            try:
+                element_name, value = _decode_item(item)
+            except ValueError as ex:
+                _LOGGER.debug("P1 line %s not decoded: %s", item, ex)
+                continue
             decoded[element_name] = value
 
     return decoded
+
+
+def _decode_item(item: DataSet) -> tuple[str, str | int | float | datetime]:
+    """Return the name and value of a data line with one value, or raise ValueError."""
+    obis = Obis.from_string(item.address)
+    obis_group_cdr = obis.to_group_cdr_str()
+    element_name = obis_map.obis_name_map.get(obis_group_cdr, obis_group_cdr)
+
+    unit = item.values[0].unit.lower() if item.values[0].unit else None
+    value: str | int | float | datetime
+    if unit in ("v", "a", "var", "varh"):
+        value = _finite_float(item.values[0].value)
+    elif factor := _FACTOR_TO_BASE_UNIT.get(unit or ""):
+        value = _scaled(item.values[0].value, factor)
+    elif obis_group_cdr == "1.0.0":
+        value = _parse_p1_datetime(item.values[0].value)
+    else:
+        value = item.values[0].value
+    return element_name, value
 
 
 def _scaled(text: str, factor: int) -> int | float:
@@ -498,9 +506,9 @@ def decode_p1_readout_content(
 ) -> dict[str, str | int | float | datetime]:
     """Decode P1 readout content into dictionary.
 
-    Raise ValueError when no data line has exactly one value (lines with several
-    values, such as the power failure log, are not decoded), when the content is not
-    ASCII, or when a value with a known unit is not a number.
+    Raise ValueError when no data line with exactly one value can be read (lines with
+    several values, such as the power failure log, are not decoded), or when the
+    content is not ASCII.
     """
     decoded = _decode_parsed(parse_p1_readout_content(content))
     if not decoded:
