@@ -953,9 +953,11 @@ def _decoded_line(line: str) -> dict[str, object]:
     return dict(dlde.decode_p1_readout_content(f"{line}\r\n".encode()))
 
 
+# A line of a known field is a warning the first time, any other line at debug level.
+WARNING, DEBUG = logging.WARNING, logging.DEBUG
 LINES_LEFT_OUT = [
     *(
-        pytest.param(f"1-0:1.7.0({value})", "Not a number", id=value)
+        pytest.param(f"1-0:1.7.0({value})", "Not a number", WARNING, id=value)
         for value in (
             "abc*kW",
             "*kW",
@@ -972,23 +974,28 @@ LINES_LEFT_OUT = [
         )
     ),
     *(
-        pytest.param(f"1-0:32.7.0({value})", "Not a number", id=value)
+        pytest.param(f"1-0:32.7.0({value})", "Not a number", WARNING, id=value)
         for value in ("nan*V", "inf*A", "1e999*var", "-inf*varh")
     ),
     pytest.param(
-        "0-0:1.0.0(20240111 09:35:00)", "invalid literal", id="time in another format"
+        "0-0:1.0.0(20240111 09:35:00)",
+        "invalid literal",
+        WARNING,
+        id="time in another format",
     ),
-    pytest.param("0-0:1.0.0(240230120000W)", "day", id="time that does not exist"),
-    pytest.param("F.F(00000000)", "obis", id="address with letters"),
     pytest.param(
-        "1-0:1.6.0(250903174500S)(02.398*kW)", "2 values", id="several values"
+        "0-0:1.0.0(240230120000W)", "day", WARNING, id="time that does not exist"
+    ),
+    pytest.param("F.F(00000000)", "obis", DEBUG, id="address with letters"),
+    pytest.param(
+        "1-0:1.6.0(250903174500S)(02.398*kW)", "2 values", DEBUG, id="several values"
     ),
 ]
 
 
-@pytest.mark.parametrize(("line", "reason"), LINES_LEFT_OUT)
+@pytest.mark.parametrize(("line", "reason", "level"), LINES_LEFT_OUT)
 def test_line_that_cannot_be_read_is_left_out_and_logged(
-    line: str, reason: str, caplog: pytest.LogCaptureFixture
+    line: str, reason: str, level: int, caplog: pytest.LogCaptureFixture
 ) -> None:
     with caplog.at_level(logging.DEBUG, logger="han.dlde"):
         decoded = dlde.decode_p1_readout_content(
@@ -998,7 +1005,7 @@ def test_line_that_cannot_be_read_is_left_out_and_logged(
     assert decoded == {"active_power_export": 500}
     address = line[: line.index("(")]
     (record,) = [r for r in caplog.records if address in r.getMessage()]
-    assert record.levelno == logging.DEBUG
+    assert record.levelno == level
     assert reason in record.getMessage()
 
 
@@ -1173,16 +1180,14 @@ def _levels(caplog: pytest.LogCaptureFixture, address: str) -> list[int]:
     return [r.levelno for r in caplog.records if address in r.getMessage()]
 
 
-@pytest.mark.xfail(strict=True, reason="a known field that cannot be read is debug")
 def test_known_field_that_cannot_be_read_is_a_warning_the_first_time(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    content = b"1-0:1.7.0(abc*kW)\r\n1-0:2.7.0(00.500*kW)\r\n"
     with caplog.at_level(logging.DEBUG, logger="han.dlde"):
-        dlde.decode_p1_readout_content(content)
-        dlde.decode_p1_readout_content(content)
+        for line in ("1-0:1.7.0(abc*kW)", "1-0:1.7.0(nan*kW)", "1-0:2.7.0(x*kW)"):
+            dlde.decode_p1_readout_content(f"{line}\r\n1-0:3.7.0(1*kvar)\r\n".encode())
 
-    assert _levels(caplog, "1-0:1.7.0") == [logging.WARNING, logging.DEBUG]
+    assert _levels(caplog, "not ") == [logging.WARNING, logging.DEBUG, logging.WARNING]
 
 
 @pytest.mark.parametrize(

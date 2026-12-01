@@ -22,12 +22,16 @@ integer when whole, else a float (so 0.012 kvar is the integer 12); a value in V
 var or varh is always a float. A value without a known unit is kept as text, except
 the meter time.
 
-Only data lines with exactly one value are decoded. A data line that cannot be read
-(several values, an address that is not an OBIS code, a time in another format, or a
-value with a known unit that is not a number or is too large for a float) is left out
-and logged at debug level, so the other values of the readout are kept. A line that
-cannot be split into address and values (a missing ")", text after the last value, or
-a value with more than one "*") still rejects the readout.
+Only data lines with exactly one value are decoded. A data line the decoder cannot read
+is left out and logged, so the other values of the readout are kept. It may be a value
+that is not valid (a value with a known unit that is not a number, or is too large for
+a float), or a format the decoder does not know (several values, an address that is
+not an OBIS code such as F.F, or a time in another format than the one of DSMR). A line
+of a known field is logged as a warning the first time for that field, any other line
+at debug level. A line that cannot be split into address and values (a missing ")",
+text after the last value, or a value with more than one "*") still rejects the
+readout.
+
 Values are keyed by the groups C.D.E of their OBIS code, so of several lines with the
 same key, such as the lines of M-Bus devices in DSMR, the last is kept. When no line
 can be read, decode_p1_readout_content raises ValueError, while decode_p1_readout still
@@ -437,16 +441,43 @@ def _decode_parsed(
     decoded: dict[str, str | int | float | datetime] = {}
 
     for item in parsed:
-        # A line that cannot be read is left out and logged, so that the other values
-        # of the readout are kept.
+        # A line the decoder cannot read, whether its value is not valid or its format
+        # is not known, is left out and logged, so that the other values are kept.
         try:
             element_name, value = _decode_item(item)
         except ValueError as ex:
-            _LOGGER.debug("P1 line %s not decoded: %s", item, ex)
+            _log_line_left_out(item, ex)
             continue
         decoded[element_name] = value
 
     return decoded
+
+
+# Known fields already logged as a warning when a line of theirs could not be read. The
+# set is for the process, across meters, and is not emptied when a field is read again.
+_fields_warned: set[str] = set()
+
+
+def _log_line_left_out(item: DataSet, reason: ValueError) -> None:
+    """Log a line that cannot be read.
+
+    A line of a known field, such as the active power, is a warning the first time for
+    that field, then at debug level, so that a value that is never read is seen; other
+    lines (several values, an unknown or invalid address) are at debug level.
+    """
+    field = None
+    if len(item.values) == 1:
+        try:
+            field = obis_map.obis_name_map.get(
+                Obis.from_string(item.address).to_group_cdr_str()
+            )
+        except ValueError:
+            field = None
+    if field is not None and field not in _fields_warned:
+        _fields_warned.add(field)
+        _LOGGER.warning("P1 field %s not read from line %s: %s", field, item, reason)
+    else:
+        _LOGGER.debug("P1 line %s not decoded: %s", item, reason)
 
 
 def _decode_item(item: DataSet) -> tuple[str, str | int | float | datetime]:
