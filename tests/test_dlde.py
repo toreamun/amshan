@@ -917,6 +917,10 @@ READOUTS_WITHOUT_VALUES = [
         frames.p1_readout("KAM5MP123", ["(1)", "abc"]),
         id="only lines without address",
     ),
+    pytest.param(
+        frames.p1_readout("KAM5MP123", ["1-0:1.7.0(abc*kW)"]),
+        id="only a line that cannot be read",
+    ),
 ]
 IDENTIFICATION_ONLY = {"meter_manufacturer_id": "KAM", "meter_type_id": "MP123"}
 
@@ -971,8 +975,10 @@ LINES_LEFT_OUT = [
         pytest.param(f"1-0:32.7.0({value})", "Not a number", id=value)
         for value in ("nan*V", "inf*A", "1e999*var", "-inf*varh")
     ),
-    pytest.param("0-0:1.0.0(20240111 09:35:00)", "", id="time in another format"),
-    pytest.param("0-0:1.0.0(2402292500)", "", id="time that does not exist"),
+    pytest.param(
+        "0-0:1.0.0(20240111 09:35:00)", "invalid literal", id="time in another format"
+    ),
+    pytest.param("0-0:1.0.0(240230120000W)", "day", id="time that does not exist"),
     pytest.param("F.F(00000000)", "obis", id="address with letters"),
     pytest.param(
         "1-0:1.6.0(250903174500S)(02.398*kW)", "2 values", id="several values"
@@ -1101,3 +1107,63 @@ def test_of_several_lines_with_the_same_key_the_last_is_kept() -> None:
     )
 
     assert decoded == {"meter_id": "323232"}
+
+
+def test_readout_with_a_line_that_cannot_be_read_is_decoded_without_warning(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    readout = DataReadout(
+        frames.p1_readout("KAM5MP123", ["F.F(00000000)", "1-0:1.7.0(00.500*kW)"])
+    )
+    assert readout.is_valid
+    decoder = AutoDecoder()
+
+    with caplog.at_level(logging.DEBUG):
+        results = [decoder.decode_message(readout) for _ in range(12)]
+
+    assert results == [{**IDENTIFICATION_ONLY, "active_power_import": 500}] * 12
+    assert decoder.previous_success_decoder == "P1"
+    assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []
+
+
+def test_only_lines_of_m_bus_devices_are_logged_as_such(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.DEBUG, logger="han.dlde"):
+        decode_p1_readout(DataReadout(EXAMPLE_DATA_B))
+
+    m_bus = [r.getMessage() for r in caplog.records if "M-Bus" in r.getMessage()]
+    assert m_bus
+    assert all("address='0-1:" in message for message in m_bus)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [("230.0* V ", 230.0), ("5*A ", 5.0), ("1.5*kW ", 1500), ("1.5*  ", "1.5")],
+)
+def test_unit_with_spaces_around_it_is_read(value: str, expected: object) -> None:
+    (decoded,) = _decoded_line(f"1-0:32.7.0({value})").values()
+
+    assert decoded == expected
+    assert type(decoded) is type(expected)
+
+
+@pytest.mark.parametrize(("length", "kept"), [(16383, True), (16384, False)])
+def test_reader_limit_is_16383_bytes(length: int, kept: bool) -> None:
+    readout = p1_readout_of_length(length)
+    next_readout = p1_power(1.0)
+
+    read = valid_bytes(ModeDReader().read(readout + next_readout))
+
+    assert read == ([readout, next_readout] if kept else [next_readout])
+
+
+@pytest.mark.xfail(
+    raises=ValueError, strict=True, reason="a value with two '*' rejects the readout"
+)
+def test_text_value_with_several_unit_separators_does_not_reject_the_readout() -> None:
+    decoded = dlde.decode_p1_readout_content(
+        b"0-0:96.13.0(a*b*c)\r\n1-0:2.7.0(00.500*kW)\r\n"
+    )
+
+    assert decoded["active_power_export"] == 500
