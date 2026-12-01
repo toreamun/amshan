@@ -1119,7 +1119,6 @@ def test_line_with_several_values_is_logged_at_debug_level(
     assert record.levelno == logging.DEBUG
 
 
-@pytest.mark.xfail(strict=True, reason="lines of M-Bus devices are not logged")
 def test_line_of_an_m_bus_device_is_logged_at_debug_level(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
