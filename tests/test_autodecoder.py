@@ -266,7 +266,7 @@ def test_decoders_reject_malformed_payload_with_expected_errors(payload: bytes) 
     assert _accepting_decoders(payload) == []
 
 
-def test_p1_value_out_of_float_range_does_not_raise(
+def test_p1_value_out_of_float_range_is_rejected_without_warning(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     with caplog.at_level(logging.DEBUG, logger="han.autodecoder"):
