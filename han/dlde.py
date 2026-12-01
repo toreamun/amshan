@@ -15,9 +15,9 @@ documents its exceptions: for example the transfer speed does not conform to mod
 format, so the reader and decoder are lenient: a readout without CRC is accepted,
 and data lines without address or value are skipped.
 
-A value with a known unit (in any case) is decoded as a number in W, Wh, VA, VAh, var,
-varh, V or A: a value in kW, kWh, kVA, kVAh, kvar or kvarh is multiplied by 1000
-exactly. A value in W, Wh, VA, VAh or a kilo unit is an integer when whole, else a
+A value with a known unit (in any case, and with spaces around it) is decoded as a
+number in W, Wh, VA, VAh, var, varh, V or A: a value in kW, kWh, kVA, kVAh, kvar or
+kvarh is multiplied by 1000 exactly. A value in W, Wh, VA, VAh or a kilo unit is an integer when whole, else a
 float (so 0.012 kvar is the integer 12); a value in V, A, var or varh is always a
 float. A value without a known unit is kept as text, except the meter time. A line
 that cannot be read (an address that is not an OBIS code, a time in another format,
@@ -451,7 +451,7 @@ def _decode_item(item: DataSet) -> tuple[str, str | int | float | datetime]:
     obis_group_cdr = obis.to_group_cdr_str()
     element_name = obis_map.obis_name_map.get(obis_group_cdr, obis_group_cdr)
 
-    unit = item.values[0].unit.lower() if item.values[0].unit else None
+    unit = item.values[0].unit.strip().lower() if item.values[0].unit else None
     value: str | int | float | datetime
     if unit in ("v", "a", "var", "varh"):
         value = _finite_float(item.values[0].value)

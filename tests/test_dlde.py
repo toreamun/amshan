@@ -1047,9 +1047,6 @@ def test_unreadable_value_does_not_reject_the_other_values(value: str) -> None:
     assert decoded["active_power_import"] == 1000
 
 
-@pytest.mark.xfail(
-    raises=AssertionError, strict=True, reason="a unit with a space is kept as text"
-)
 def test_unit_with_a_space_is_read() -> None:
     assert _decoded_line("1-0:1.7.0(1.5* kW)")["active_power_import"] == 1500
 
