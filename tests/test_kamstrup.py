@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal
 
 import construct
 import pytest
@@ -901,7 +902,7 @@ def test_kamstrup_current_scaling_by_meter_type(
     )
 
     for current in ("current_l1", "current_l2", "current_l3"):
-        assert decoded[current] == pytest.approx(expected_current)
+        assert decoded[current] == expected_current
 
 
 def kamstrup_list(*items: bytes) -> bytes:
@@ -927,7 +928,7 @@ def test_kamstrup_current_has_direct_scaling_without_ct_meter_type(
         kamstrup_list(*items, kamstrup_current("1.1.31.7.0.255", 1234))
     )
 
-    assert decoded["current_l1"] == pytest.approx(12.34)
+    assert decoded["current_l1"] == 12.34
 
 
 def test_kamstrup_negative_value_is_scaled() -> None:
@@ -935,7 +936,7 @@ def test_kamstrup_negative_value_is_scaled() -> None:
         kamstrup_list(frames.obis("1.1.31.7.0.255") + frames.double_long(-1234))
     )
 
-    assert decoded["current_l1"] == pytest.approx(-12.34)
+    assert decoded["current_l1"] == -12.34
 
 
 def test_kamstrup_unknown_obis_codes_with_the_same_groups_share_a_key() -> None:
@@ -980,7 +981,7 @@ def test_kamstrup_null_data_for_missing_objects() -> None:
         )
     )
 
-    assert decoded["current_l1"] == pytest.approx(12.34)
+    assert decoded["current_l1"] == 12.34
     assert decoded["voltage_l1"] == 230
     assert "current_l2" not in decoded
 
@@ -1027,3 +1028,27 @@ def test_kamstrup_null_value_followed_by_null_data_is_counted() -> None:
 
     assert "current_l2" not in decoded
     assert decoded["voltage_l1"] == 230
+
+
+@pytest.mark.xfail(strict=True, reason="the scaled currents have floating point noise")
+@pytest.mark.parametrize(
+    ("meter_type", "scaler"),
+    [("6841131BN243101040", -2), ("6851131BN243101040", -3)],
+    ids=["direct", "ct"],
+)
+def test_kamstrup_current_is_the_nearest_float_to_the_scaled_value(
+    meter_type: str, scaler: int
+) -> None:
+    wrong = []
+    for value in range(0, 10_000, 37):
+        decoded = kamstrup.decode_frame_content(
+            KAMSTRUP_HEADER
+            + kamstrup_body(meter_type, kamstrup_current("1.1.31.7.0.255", value))
+        )["current_l1"]
+        if (
+            decoded != float(Decimal(value).scaleb(scaler))
+            or type(decoded) is not float
+        ):
+            wrong.append((value, decoded))
+
+    assert wrong == []
