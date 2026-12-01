@@ -143,7 +143,10 @@ def _normalize_parsed_items(
         elif isinstance(measure.value, int) and (
             scale := field_scaling.get(measure.obis)
         ):
-            dictionary[element_name] = measure.value * (10**scale)
+            # A negative scaler is rounded to as many decimals, as in the Kaifa decoder,
+            # to remove floating point noise (57 with the scaler -2 is 0.57, not
+            # 0.5700000000000001); with the scaler 1 the value stays an integer.
+            dictionary[element_name] = round(measure.value * 10**scale, abs(scale))
         else:
             dictionary[element_name] = measure.value
 
