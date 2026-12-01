@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
+import typing
+from collections.abc import Awaitable
 from typing import Any
 
 import pytest
@@ -14,6 +17,7 @@ from han.hdlc import HdlcFrameReader
 from han.meter_connection import (
     ConnectionManager,
     ExponentialBackOff,
+    SmartMeterBaseProtocol,
     SmartMeterMessagePayloadProtocol,
     SmartMeterMessageProtocol,
 )
@@ -257,6 +261,31 @@ async def test_invalid_message_is_logged_at_debug_level(
     assert [r.getMessage() for r in caplog.records if r.levelno > logging.DEBUG] == []
 
 
+@pytest.fixture(autouse=True)
+async def no_connection_manager_tasks_left() -> Any:
+    """Fail a test that leaves a ConnectionManager coroutine (such as connect_loop) running."""
+    yield
+    await asyncio.sleep(0)
+    left = [
+        t
+        for t in asyncio.all_tasks()
+        if not t.done()
+        and "ConnectionManager." in getattr(t.get_coro(), "__qualname__", "")
+    ]
+    assert left == []
+
+
+async def ended(task: asyncio.Task[Any]) -> Any:
+    """Wait for a task to end by itself, and return its result.
+
+    Unlike wait_for(), this does not cancel the task on timeout: a ConnectionManager
+    that is closed takes a cancel as a normal end, which would hide that it never ended.
+    """
+    done, _ = await asyncio.wait((task,), timeout=2)
+    assert done, "the task did not end"
+    return task.result()
+
+
 class FakeConnections:
     """Connection factory returning protocols with fake transports."""
 
@@ -299,6 +328,28 @@ def sleeps(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     return recorded
 
 
+class HeldSleep:
+    """Back-off sleep that is recorded and held until wake_up is set."""
+
+    def __init__(self) -> None:
+        self.delays: list[float] = []
+        self.sleeping = asyncio.Event()
+        self.wake_up = asyncio.Event()
+
+    async def __call__(self, delay: float) -> None:
+        self.delays.append(delay)
+        self.sleeping.set()
+        await self.wake_up.wait()
+
+
+@pytest.fixture
+def held_sleep(monkeypatch: pytest.MonkeyPatch) -> HeldSleep:
+    """Hold back-off sleeps, so that a test can act while the loop sleeps."""
+    held = HeldSleep()
+    monkeypatch.setattr(meter_connection, "sleep", held)
+    return held
+
+
 class TestConnectionManager:
     """ConnectionManager."""
 
@@ -315,7 +366,7 @@ class TestConnectionManager:
 
         await connections.wait_connected()
         manager.close()
-        await asyncio.wait_for(loop_task, 2)
+        await ended(loop_task)
 
         assert connections.calls == 1
         assert connections.transports[0].closed == 1
@@ -333,7 +384,7 @@ class TestConnectionManager:
         await connections.wait_connected()
 
         manager.close()
-        await asyncio.wait_for(loop_task, 2)
+        await ended(loop_task)
         assert connections.calls == 2
         assert sleeps == []
 
@@ -346,7 +397,7 @@ class TestConnectionManager:
 
         await connections.wait_connected()
         manager.close()
-        await asyncio.wait_for(loop_task, 2)
+        await ended(loop_task)
 
         assert connections.calls == 4
         assert sleeps == [1, 2, 4]
@@ -364,7 +415,7 @@ class TestConnectionManager:
         await connections.wait_connected()
 
         manager.close()
-        await asyncio.wait_for(loop_task, 2)
+        await ended(loop_task)
         assert sleeps == [manager.connection_lost_back_off_sleep_sec]
 
     async def test_close_while_waiting_for_back_off(
@@ -383,68 +434,55 @@ class TestConnectionManager:
 
         await asyncio.wait_for(sleeping.wait(), 2)
         manager.close()
-        await asyncio.wait_for(loop_task, 2)
+        await ended(loop_task)
 
         assert connections.calls == 1
 
     @pytest.mark.usefixtures("sleeps")
-    async def test_loop_can_be_started_again_after_close(self) -> None:
+    async def test_closed_manager_does_not_connect_again(self) -> None:
         connections = FakeConnections()
         manager = ConnectionManager(connections.factory)
+        loop_task = asyncio.create_task(manager.connect_loop())
+        await connections.wait_connected()
+        manager.close()
+        await ended(loop_task)
 
-        for _ in range(2):
-            loop_task = asyncio.create_task(manager.connect_loop())
-            await connections.wait_connected()
-            manager.close()
-            await asyncio.wait_for(loop_task, 2)
+        await ended(asyncio.create_task(manager.connect_loop()))
 
-        assert connections.calls == 2
-
-
-def pending_try_connect_tasks() -> list[asyncio.Task[Any]]:
-    return [
-        t
-        for t in asyncio.all_tasks()
-        if not t.done()
-        and getattr(t.get_coro(), "__qualname__", "").endswith("._try_connect")
-    ]
+        assert connections.calls == 1
 
 
-@pytest.mark.xfail(
-    reason="ConnectionManager leaves its connect task running after close()",
-    strict=True,
-    raises=AssertionError,
-)
 @pytest.mark.parametrize("phase", ["connecting", "back-off"])
-async def test_connection_manager_close_stops_connect_task(phase: str) -> None:
+async def test_close_stops_a_connect_attempt_in_progress(
+    phase: str, held_sleep: HeldSleep
+) -> None:
     calls = 0
-    never = asyncio.Event()
+    in_progress = asyncio.Event()
+    cancelled = False
 
     async def factory() -> None:
-        nonlocal calls
+        nonlocal calls, cancelled
         calls += 1
         if phase == "back-off" and calls == 1:
             raise ConnectionRefusedError
-        await never.wait()  # connection attempt in progress
+        in_progress.set()
+        try:
+            await asyncio.Event().wait()  # connection attempt in progress
+        except asyncio.CancelledError:
+            cancelled = True
+            raise
 
     manager = meter_connection.ConnectionManager(factory)  # type: ignore[arg-type]
     loop_task = asyncio.create_task(manager.connect_loop())
-    for _ in range(100):
-        await asyncio.sleep(0)
-        if calls == 1 and pending_try_connect_tasks():
-            break
-    tasks = pending_try_connect_tasks()
-    assert len(tasks) == 1, "test setup: expected one connect attempt in progress"
+    started = held_sleep.sleeping if phase == "back-off" else in_progress
+    await asyncio.wait_for(started.wait(), 2)
 
     manager.close()
-    await asyncio.wait_for(loop_task, 2)
-    await asyncio.sleep(0)
+    await ended(loop_task)
 
-    try:
-        assert tasks[0].done()
-    finally:
-        tasks[0].cancel()
-        await asyncio.gather(tasks[0], return_exceptions=True)
+    assert not loop_task.cancelled(), "close() ends the loop normally"
+    assert calls == 1
+    assert cancelled is (phase == "connecting")
 
 
 # A register value with the bytes "/" (P1 start character), 0xFF and line feed.
@@ -499,53 +537,29 @@ async def test_p1_readout_with_bad_end_line_does_not_stop_other_readouts(
     assert drain(queue) == [DataReadout(P1_GOOD).payload]
 
 
-async def ended(task: asyncio.Task[Any]) -> Any:
-    """Wait for a task to end by itself, and return its result.
+class SlowClosingTransport(FakeTransport):
+    """Transport that reports the connection lost only when the test lets it.
 
-    Unlike wait_for(), this does not cancel the task on timeout: a ConnectionManager
-    that is closed takes a cancel as a normal end, which would hide that it never ended.
+    serialx closes the port in an executor and calls connection_lost afterwards, so the
+    port is still locked for a while after close() returns.
     """
-    done, _ = await asyncio.wait((task,), timeout=2)
-    assert done, "the task did not end"
-    return task.result()
-
-
-class HeldSleep:
-    """Back-off sleep that is recorded and held until wake_up is set."""
 
     def __init__(self) -> None:
-        self.delays: list[float] = []
-        self.sleeping = asyncio.Event()
-        self.wake_up = asyncio.Event()
+        super().__init__()
+        self.protocol: SmartMeterMessageProtocol | None = None
+        self.release = asyncio.Event()
 
-    async def __call__(self, delay: float) -> None:
-        self.delays.append(delay)
-        self.sleeping.set()
-        await self.wake_up.wait()
+    def close(self) -> None:
+        super().close()
+        if self.closed == 1:  # the protocol closes the transport again when lost
+            asyncio.get_running_loop().create_task(self._lose_connection())
 
-
-@pytest.fixture
-def held_sleep(monkeypatch: pytest.MonkeyPatch) -> HeldSleep:
-    """Hold back-off sleeps, so that a test can act while the loop sleeps."""
-    held = HeldSleep()
-    monkeypatch.setattr(meter_connection, "sleep", held)
-    return held
+    async def _lose_connection(self) -> None:
+        await self.release.wait()
+        assert self.protocol is not None
+        self.protocol.connection_lost(None)
 
 
-def other_tasks() -> list[asyncio.Task[Any]]:
-    """Return the tasks that are not done, other than the one running the test."""
-    return [
-        t
-        for t in asyncio.all_tasks()
-        if not t.done() and t is not asyncio.current_task()
-    ]
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="close() does not stop a back-off in progress",
-)
 async def test_no_connection_is_made_after_close_during_back_off(
     held_sleep: HeldSleep,
 ) -> None:
@@ -562,11 +576,15 @@ async def test_no_connection_is_made_after_close_during_back_off(
     assert connections.calls == 1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="close() does not stop a connect attempt in progress",
-)
+def other_tasks() -> list[asyncio.Task[Any]]:
+    """Return the tasks that are not done, other than the one running the test."""
+    return [
+        t
+        for t in asyncio.all_tasks()
+        if not t.done() and t is not asyncio.current_task()
+    ]
+
+
 async def test_connect_attempt_after_close_is_cancelled_not_kept() -> None:
     started = asyncio.Event()
     finish = asyncio.Event()
@@ -592,11 +610,35 @@ async def test_connect_attempt_after_close_is_cancelled_not_kept() -> None:
     assert other_tasks() == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="cancelling connect_loop leaves its connect attempt running",
-)
+async def test_close_waits_for_a_cancelled_factory_to_release_the_port() -> None:
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def factory() -> Any:
+        # Like serialx, which closes the port and waits until it is closed before it
+        # lets the cancellation through.
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            await release.wait()
+            raise
+
+    manager = meter_connection.ConnectionManager(factory)
+    loop_task = asyncio.create_task(manager.connect_loop())
+    await asyncio.wait_for(started.wait(), 2)
+
+    manager.close()
+    waiting = asyncio.create_task(manager.wait_closed())
+    await asyncio.sleep(0)
+    assert not loop_task.done(), "the factory is still releasing the port"
+    assert not waiting.done()
+
+    release.set()
+    await ended(loop_task)
+    await asyncio.wait_for(waiting, 2)
+
+
 async def test_cancelling_connect_loop_cancels_the_attempt() -> None:
     started = asyncio.Event()
     cancelled = False
@@ -622,11 +664,6 @@ async def test_cancelling_connect_loop_cancels_the_attempt() -> None:
     assert other_tasks() == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="each connection leaves a task waiting for close()",
-)
 @pytest.mark.usefixtures("sleeps")
 async def test_reconnecting_does_not_pile_up_tasks() -> None:
     connections = FakeConnections()
@@ -648,11 +685,245 @@ async def test_reconnecting_does_not_pile_up_tasks() -> None:
         await ended(loop_task)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="a CancelledError from the factory is retried without back-off",
-)
+def slow_closing_factory(
+    transport: SlowClosingTransport, connected: asyncio.Event
+) -> Any:
+    async def factory() -> Any:
+        protocol = SmartMeterMessageProtocol(asyncio.Queue(), hdlc_readers())
+        protocol.connection_made(transport)  # type: ignore[arg-type]
+        transport.protocol = protocol
+        connected.set()
+        return transport, protocol
+
+    return factory
+
+
+async def test_wait_closed_returns_when_the_port_is_closed() -> None:
+    transport = SlowClosingTransport()
+    connected = asyncio.Event()
+    manager = meter_connection.ConnectionManager(
+        slow_closing_factory(transport, connected)
+    )
+    loop_task = asyncio.create_task(manager.connect_loop())
+    await asyncio.wait_for(connected.wait(), 2)
+
+    manager.close()
+    waiting = asyncio.create_task(manager.wait_closed())
+    await ended(loop_task)
+    await asyncio.sleep(0)
+    assert not waiting.done(), "the loop has ended, but the port is not closed yet"
+
+    transport.release.set()
+    await asyncio.wait_for(waiting, 2)
+    assert transport.closed == 2  # by close(), and by the protocol when lost
+
+
+async def test_a_cancelled_wait_closed_does_not_stop_a_later_one_waiting() -> None:
+    transport = SlowClosingTransport()
+    connected = asyncio.Event()
+    manager = meter_connection.ConnectionManager(
+        slow_closing_factory(transport, connected)
+    )
+    loop_task = asyncio.create_task(manager.connect_loop())
+    await asyncio.wait_for(connected.wait(), 2)
+    manager.close()
+    await ended(loop_task)
+
+    waiting = asyncio.create_task(manager.wait_closed())
+    await asyncio.sleep(0)
+    waiting.cancel()
+    await asyncio.gather(waiting, return_exceptions=True)
+
+    waiting = asyncio.create_task(manager.wait_closed())
+    await asyncio.sleep(0)
+    assert not waiting.done(), "the port is still closing"
+    transport.release.set()
+    await asyncio.wait_for(waiting, 2)
+
+
+async def test_cancelling_connect_loop_while_connected_closes_the_connection() -> None:
+    transport = SlowClosingTransport()
+    connected = asyncio.Event()
+    manager = meter_connection.ConnectionManager(
+        slow_closing_factory(transport, connected)
+    )
+    loop_task = asyncio.create_task(manager.connect_loop())
+    await asyncio.wait_for(connected.wait(), 2)
+
+    loop_task.cancel()
+    await asyncio.gather(loop_task, return_exceptions=True)
+    assert loop_task.cancelled()
+    assert transport.closed == 1
+    waiting = asyncio.create_task(manager.wait_closed())
+    await asyncio.sleep(0)
+    assert not waiting.done()
+
+    transport.release.set()
+    await asyncio.wait_for(waiting, 2)
+    assert other_tasks() == []
+
+
+async def test_connection_made_while_closing_is_closed() -> None:
+    transport = FakeTransport()
+    manager: meter_connection.ConnectionManager
+
+    async def factory() -> Any:
+        # Like pyserial-asyncio, which opens the port without awaiting.
+        manager.close()
+        protocol = SmartMeterMessageProtocol(asyncio.Queue(), hdlc_readers())
+        protocol.connection_made(transport)  # type: ignore[arg-type]
+        return transport, protocol
+
+    manager = meter_connection.ConnectionManager(factory)
+    await ended(asyncio.create_task(manager.connect_loop()))
+
+    assert transport.closed == 1
+
+
+async def test_wait_closed_returns_after_the_connection_was_lost_by_itself(
+    held_sleep: HeldSleep,
+) -> None:
+    connections = FakeConnections()
+    manager = meter_connection.ConnectionManager(connections.factory)
+    manager.connection_lost_back_off_threshold = 3600
+    loop_task = asyncio.create_task(manager.connect_loop())
+    for _ in range(2):
+        protocol = await connections.wait_connected()
+        protocol.connection_lost(None)
+    await asyncio.wait_for(held_sleep.sleeping.wait(), 2)
+
+    manager.close()
+    await asyncio.wait_for(manager.wait_closed(), 2)
+    await ended(loop_task)
+
+
+async def test_wait_closed_returns_at_once_when_the_loop_never_ran() -> None:
+    connections = FakeConnections()
+    manager = meter_connection.ConnectionManager(connections.factory)
+
+    await asyncio.wait_for(manager.wait_closed(), 0.1)
+
+
+async def test_close_before_connect_loop_stops_it_from_connecting() -> None:
+    connections = FakeConnections()
+    manager = meter_connection.ConnectionManager(connections.factory)
+
+    manager.close()
+    await ended(asyncio.create_task(manager.connect_loop()))
+    await asyncio.wait_for(manager.wait_closed(), 0.1)
+
+    assert connections.calls == 0
+
+
+@pytest.mark.parametrize("stop", ["close", "cancel"])
+async def test_transport_that_can_be_neither_closed_nor_aborted_is_logged(
+    stop: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    connections = FakeConnections()  # its transports have no abort()
+    manager = meter_connection.ConnectionManager(connections.factory)
+    loop_task = asyncio.create_task(manager.connect_loop())
+    await connections.wait_connected()
+    connections.transports[-1].fail_on_close = True
+
+    if stop == "close":
+        manager.close()  # does not raise
+    else:
+        loop_task.cancel()
+    await asyncio.gather(loop_task, return_exceptions=True)
+
+    assert loop_task.cancelled() is (stop == "cancel")
+    await asyncio.wait_for(manager.wait_closed(), 0.1)
+    assert "close failed" in caplog.text
+    assert [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR] == [
+        "The connection cannot be aborted, it may still be open"
+    ]
+
+
+async def test_transport_whose_abort_fails_too_is_logged(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    class FailingAbortTransport(FakeTransport):
+        def abort(self) -> None:
+            raise OSError("abort failed")
+
+    transport = FailingAbortTransport()
+    transport.fail_on_close = True
+
+    async def factory() -> Any:
+        protocol = SmartMeterMessageProtocol(asyncio.Queue(), hdlc_readers())
+        protocol.connection_made(transport)  # type: ignore[arg-type]
+        return transport, protocol
+
+    manager = meter_connection.ConnectionManager(factory)
+    loop_task = asyncio.create_task(manager.connect_loop())
+    await asyncio.sleep(0)
+    manager.close()
+    await ended(loop_task)
+
+    await asyncio.wait_for(manager.wait_closed(), 0.1)
+    assert "abort failed" in caplog.text
+    assert "Error aborting the connection" in caplog.text
+
+
+async def test_error_in_the_back_off_strategy_ends_the_loop() -> None:
+    class FailingBackOff(meter_connection.ExponentialBackOff):
+        @property
+        def current_delay_sec(self) -> int:
+            raise RuntimeError("back-off failed")
+
+    connections = FakeConnections()
+    manager = meter_connection.ConnectionManager(connections.factory)
+    manager.back_off_connect_error = FailingBackOff()
+
+    with pytest.raises(RuntimeError, match="back-off failed"):
+        await ended(asyncio.create_task(manager.connect_loop()))
+
+    assert connections.calls == 0
+    await asyncio.wait_for(manager.wait_closed(), 0.1)
+
+
+async def test_second_connect_loop_at_the_same_time_is_refused() -> None:
+    connections = FakeConnections()
+    manager = meter_connection.ConnectionManager(connections.factory)
+    loop_task = asyncio.create_task(manager.connect_loop())
+    await connections.wait_connected()
+
+    try:
+        with pytest.raises(RuntimeError, match="already running"):
+            await ended(asyncio.create_task(manager.connect_loop()))
+    finally:
+        manager.close()
+        await ended(loop_task)
+
+
+async def test_connection_lost_twice_is_harmless() -> None:
+    protocol = SmartMeterMessageProtocol(asyncio.Queue(), hdlc_readers())
+    protocol.connection_made(FakeTransport())  # type: ignore[arg-type]
+
+    protocol.connection_lost(None)
+    protocol.connection_lost(OSError("lost again"))
+
+    await asyncio.wait_for(protocol.done, 0.1)
+
+
+def test_done_is_typed_as_an_awaitable_as_before() -> None:
+    hints = typing.get_type_hints(vars(SmartMeterBaseProtocol)["done"].fget)
+
+    assert hints["return"] == Awaitable[None]
+
+
+async def test_a_wait_for_done_that_times_out_does_not_cancel_it() -> None:
+    protocol = SmartMeterMessageProtocol(asyncio.Queue(), hdlc_readers())
+    protocol.connection_made(FakeTransport())  # type: ignore[arg-type]
+
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(0):
+            await protocol.done
+    protocol.connection_lost(None)
+
+    await asyncio.wait_for(protocol.done, 0.1)
+
+
 async def test_cancelled_error_raised_by_the_factory_is_a_failed_attempt(
     sleeps: list[float], caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -677,11 +948,42 @@ async def test_cancelled_error_raised_by_the_factory_is_a_failed_attempt(
     assert "cancelled by the factory" in caplog.text
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="an error from the back-off strategy after a connect drops the connection unclosed",
-)
+class AbortableTransport(SlowClosingTransport):
+    """Transport whose close() fails, but which can be aborted."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.fail_on_close = True
+        self.aborted = 0
+
+    def abort(self) -> None:
+        self.aborted += 1
+        asyncio.get_running_loop().create_task(self._lose_connection())
+
+
+async def test_a_transport_that_fails_to_close_is_aborted_and_waited_for(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    transport = AbortableTransport()
+    connected = asyncio.Event()
+    manager = meter_connection.ConnectionManager(
+        slow_closing_factory(transport, connected)
+    )
+    loop_task = asyncio.create_task(manager.connect_loop())
+    await asyncio.wait_for(connected.wait(), 2)
+
+    manager.close()
+    await ended(loop_task)
+    waiting = asyncio.create_task(manager.wait_closed())
+    await asyncio.sleep(0)
+    assert transport.aborted == 1
+    assert not waiting.done(), "until the aborted connection is lost"
+
+    transport.release.set()
+    await asyncio.wait_for(waiting, 2)
+    assert "aborting it" in caplog.text
+
+
 async def test_a_back_off_strategy_failing_after_a_connect_does_not_leak_the_connection() -> (
     None
 ):
@@ -700,43 +1002,247 @@ async def test_a_back_off_strategy_failing_after_a_connect_does_not_leak_the_con
     assert connections.transports[0].closed == 1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=asyncio.InvalidStateError,
-    reason="a second connection_lost() raises",
-)
-async def test_connection_lost_twice_is_harmless() -> None:
-    protocol = SmartMeterMessageProtocol(asyncio.Queue(), hdlc_readers())
-    protocol.connection_made(FakeTransport())  # type: ignore[arg-type]
+async def test_close_twice_ends_the_loop_normally() -> None:
+    connections = FakeConnections()
+    manager = meter_connection.ConnectionManager(connections.factory)
+    loop_task = asyncio.create_task(manager.connect_loop())
+    await connections.wait_connected()
 
-    protocol.connection_lost(None)
-    protocol.connection_lost(OSError("lost again"))
+    manager.close()
+    manager.close()  # such as a second Ctrl-C before the loop has run
+    await ended(loop_task)
 
-    await asyncio.wait_for(protocol.done, 0.1)
+    assert connections.transports[0].closed == 1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=asyncio.InvalidStateError,
-    reason="a wait for done that is cancelled cancels done",
-)
-async def test_a_wait_for_done_that_times_out_does_not_cancel_it() -> None:
-    protocol = SmartMeterMessageProtocol(asyncio.Queue(), hdlc_readers())
-    protocol.connection_made(FakeTransport())  # type: ignore[arg-type]
+async def test_a_factory_that_ignores_the_cancel_of_close_is_not_kept() -> None:
+    transport = FakeTransport()
+    started = asyncio.Event()
 
-    with pytest.raises(TimeoutError):
-        async with asyncio.timeout(0):
-            await protocol.done
-    protocol.connection_lost(None)
+    async def factory() -> Any:
+        started.set()
+        with contextlib.suppress(asyncio.CancelledError):  # it connects all the same
+            await asyncio.Event().wait()
+        protocol = SmartMeterMessageProtocol(asyncio.Queue(), hdlc_readers())
+        protocol.connection_made(transport)  # type: ignore[arg-type]
+        return transport, protocol
 
-    await asyncio.wait_for(protocol.done, 0.1)
+    async def caller() -> int:
+        await manager.connect_loop()
+        return asyncio.current_task().cancelling()  # type: ignore[union-attr]
+
+    manager = meter_connection.ConnectionManager(factory)
+    caller_task = asyncio.create_task(caller())
+    await asyncio.wait_for(started.wait(), 2)
+
+    manager.close()
+    assert await ended(caller_task) == 0, (
+        "the spent cancel of close() is not left behind"
+    )
+    assert transport.closed == 1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=asyncio.InvalidStateError,
-    reason="connection_lost() closes the transport again when the transport reports the loss from close()",
-)
+async def test_a_cancel_from_outside_after_close_is_let_through() -> None:
+    connections = FakeConnections()
+    manager = meter_connection.ConnectionManager(connections.factory)
+    loop_task = asyncio.create_task(manager.connect_loop())
+    await connections.wait_connected()
+
+    manager.close()
+    loop_task.cancel()  # such as Home Assistant stopping while it unloads
+
+    with pytest.raises(asyncio.CancelledError):
+        await ended(loop_task)
+
+
+async def test_close_ends_a_connect_loop_awaited_in_a_task_that_goes_on() -> None:
+    connections = FakeConnections()
+    manager = meter_connection.ConnectionManager(connections.factory)
+    went_on = False
+
+    async def caller() -> None:
+        nonlocal went_on
+        await manager.connect_loop()
+        assert asyncio.current_task().cancelling() == 0  # type: ignore[union-attr]
+        await asyncio.sleep(0)  # not cancelled by a cancel left behind
+        went_on = True
+
+    caller_task = asyncio.create_task(caller())
+    await connections.wait_connected()
+    manager.close()
+    await ended(caller_task)
+
+    assert went_on
+
+
+@pytest.mark.parametrize("first", [0, 1])
+async def test_wait_closed_waits_for_every_connection_still_closing(first: int) -> None:
+    transports = [SlowClosingTransport(), SlowClosingTransport()]
+    connected = asyncio.Event()
+
+    async def factory() -> Any:
+        return await slow_closing_factory(transports[calls.pop(0)], connected)()
+
+    calls = [0, 1]
+    manager = meter_connection.ConnectionManager(factory)
+    for _ in transports:  # each loop is cancelled from outside, so it may run again
+        loop_task = asyncio.create_task(manager.connect_loop())
+        await asyncio.wait_for(connected.wait(), 2)
+        connected.clear()
+        loop_task.cancel()
+        await asyncio.gather(loop_task, return_exceptions=True)
+
+    waiting = asyncio.create_task(manager.wait_closed())
+    transports[first].release.set()
+    done, _ = await asyncio.wait((waiting,), timeout=0.05)
+    assert not done, "the other connection is still closing"
+
+    transports[1 - first].release.set()
+    await asyncio.wait_for(waiting, 2)
+
+
+def in_a_task_cancelled_before(coro: Any) -> asyncio.Task[int]:
+    """Run coro in a task that took a cancel before, without uncancel.
+
+    The task returns how many cancels it has left when coro is done.
+    """
+
+    async def run() -> int:
+        task = asyncio.current_task()
+        assert task is not None
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.sleep(0)
+        await coro
+        return task.cancelling()
+
+    return asyncio.create_task(run())
+
+
+async def test_close_ends_a_connect_loop_awaited_in_a_task_cancelled_before() -> None:
+    connections = FakeConnections()
+    manager = meter_connection.ConnectionManager(connections.factory)
+    caller = in_a_task_cancelled_before(manager.connect_loop())
+    await connections.wait_connected()
+
+    manager.close()
+
+    assert await ended(caller) == 1, "the earlier cancel is left as it was"
+
+
+async def test_close_by_the_factory_in_a_task_cancelled_before() -> None:
+    transport = FakeTransport()
+    manager: meter_connection.ConnectionManager
+
+    async def factory() -> Any:
+        manager.close()
+        protocol = SmartMeterMessageProtocol(asyncio.Queue(), hdlc_readers())
+        protocol.connection_made(transport)  # type: ignore[arg-type]
+        return transport, protocol
+
+    manager = meter_connection.ConnectionManager(factory)
+
+    assert await ended(in_a_task_cancelled_before(manager.connect_loop())) == 1
+    assert transport.closed == 1
+
+
+@pytest.mark.usefixtures("sleeps")
+async def test_cancelled_error_raised_by_the_factory_in_a_task_cancelled_before() -> (
+    None
+):
+    connections = FakeConnections()
+    calls = 0
+
+    async def factory() -> Any:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise asyncio.CancelledError  # not a cancel of the loop
+        return await connections.factory()
+
+    manager = meter_connection.ConnectionManager(factory)
+    caller = in_a_task_cancelled_before(manager.connect_loop())
+    await connections.wait_connected()
+    manager.close()
+
+    assert await ended(caller) == 1
+    assert calls == 2
+
+
+async def test_a_cancel_from_outside_after_the_factory_closed_is_let_through() -> None:
+    started = asyncio.Event()
+    manager: meter_connection.ConnectionManager
+
+    async def factory() -> Any:
+        manager.close()  # in the loop's own task: close() does not cancel it
+        started.set()
+        await asyncio.Event().wait()
+        raise AssertionError("not reached")
+
+    manager = meter_connection.ConnectionManager(factory)
+    loop_task = asyncio.create_task(manager.connect_loop())
+    await asyncio.wait_for(started.wait(), 2)
+
+    loop_task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await ended(loop_task)
+
+
+async def test_connect_loop_returns_at_once_while_the_closed_loop_ends() -> None:
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def factory() -> Any:
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            await release.wait()  # releasing the port, like serialx
+            raise
+
+    manager = meter_connection.ConnectionManager(factory)
+    loop_task = asyncio.create_task(manager.connect_loop())
+    await asyncio.wait_for(started.wait(), 2)
+    manager.close()
+    await asyncio.sleep(0)
+
+    try:
+        await ended(asyncio.create_task(manager.connect_loop()))
+    finally:
+        release.set()
+        await ended(loop_task)
+
+
+async def test_wait_closed_waits_for_a_loop_started_again_while_it_waits() -> None:
+    transports = [SlowClosingTransport(), SlowClosingTransport()]
+    connected = asyncio.Event()
+
+    async def factory() -> Any:
+        return await slow_closing_factory(transports[calls.pop(0)], connected)()
+
+    async def run_and_cancel_a_loop() -> None:
+        loop_task = asyncio.create_task(manager.connect_loop())
+        await asyncio.wait_for(connected.wait(), 2)
+        connected.clear()
+        loop_task.cancel()
+        await asyncio.gather(loop_task, return_exceptions=True)
+
+    calls = [0, 1]
+    manager = meter_connection.ConnectionManager(factory)
+    await run_and_cancel_a_loop()
+    waiting = asyncio.create_task(manager.wait_closed())
+    await asyncio.sleep(0)  # waiting for the first connection
+
+    await run_and_cancel_a_loop()
+    transports[0].release.set()
+    done, _ = await asyncio.wait((waiting,), timeout=0.05)
+    assert not done, "the second connection is still closing"
+
+    transports[1].release.set()
+    await asyncio.wait_for(waiting, 2)
+
+
 async def test_a_transport_that_reports_the_loss_from_close_is_closed_once() -> None:
     class ReportingTransport(FakeTransport):
         """Transport that calls connection_lost from close(), the first time."""

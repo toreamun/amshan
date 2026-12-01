@@ -6,16 +6,17 @@ import datetime
 import logging
 from abc import ABCMeta, abstractmethod
 from asyncio import (
-    FIRST_COMPLETED,
     BaseTransport,
     CancelledError,
     Event,
     Future,
     Protocol,
     Queue,
-    create_task,
+    Task,
+    current_task,
     ensure_future,
     iscoroutinefunction,
+    shield,
     sleep,
     wait,
 )
@@ -105,8 +106,15 @@ class SmartMeterBaseProtocol(Protocol, metaclass=ABCMeta):
 
     @property
     def done(self) -> Awaitable[None]:
-        """Return Awaitable that can be used to wait for connection to be lost or closed."""
-        return self._done
+        """Return Awaitable that can be used to wait for connection to be lost or closed.
+
+        Cancelling a wait for it does not cancel it for others.
+        """
+        # A wait that is cancelled cancels the future it awaits, and connection_lost()
+        # could then not set it. Each call gives a new shield, so a waiter cancels only
+        # its own; once done, shield() gives the inner future itself. The type promises
+        # only an Awaitable, as before; it could be Future[None].
+        return shield(self._done)
 
     def _set_transport_info(self) -> None:
         if self._transport:
@@ -161,10 +169,11 @@ class SmartMeterBaseProtocol(Protocol, metaclass=ABCMeta):
                 self._transport_info,
             )
 
-        if self._transport:
+        # Forget the transport first: closing it may report the loss again, at once.
+        if transport := self._transport:
+            self._transport = None
             try:
-                self._transport.close()
-                self._transport = None
+                transport.close()
             except Exception as ex:  # noqa: BLE001 - a failing close must not stop done from being set
                 _LOGGER.warning(
                     "%s: Error when closing transport %s for %s connection: %s",
@@ -174,7 +183,8 @@ class SmartMeterBaseProtocol(Protocol, metaclass=ABCMeta):
                     ex,
                 )
 
-        self._done.set_result(None)
+        if not self._done.done():  # a transport may report the loss more than once
+            self._done.set_result(None)
 
     def data_received(self, data: bytes) -> None:
         """Receive data from the transport and put messages(s) on the queue if messages(s) are ready."""
@@ -307,6 +317,18 @@ class ConnectionManager:
     Reconnecting uses a back-off retry strategy, and has a simple circuit breaker for connection lost.
     """
 
+    # How the loop ends, in short:
+    # - close() is synchronous, like asyncio.Server.close(), so that a signal handler
+    #   or a synchronous unload can call it; wait_closed() waits for the result.
+    # - close() cancels the task running connect_loop() and sets _cancelled_by_close.
+    #   The loop then takes that cancel back with Task.uncancel() (since Python 3.11),
+    #   counted from the cancels the task had when the loop started, as
+    #   asyncio.timeout() counts them. Any other cancel is let through.
+    # - _try_connect() uses Task.cancelling() to tell a cancel of the task from a
+    #   CancelledError the factory raises of its own.
+    # - The loop also checks _closed after each attempt, for a factory that does not
+    #   let the cancel through, or that calls close() itself.
+
     DEFAULT_CONNECTION_LOST_BACK_OFF_THRESHOLD: int = 5
     DEFAULT_CONNECTION_LOST_BACK_OFF_SLEEP_SEC: int = 5
 
@@ -324,7 +346,24 @@ class ConnectionManager:
 
         self._connection_factory: AsyncConnectionFactory = connection_factory
         self._connection: MeterTransportProtocol | None = None
-        self._is_closing: Event = Event()
+
+        # Set by close(), for good: a closed manager does not connect again. And whether
+        # close() cancelled the loop's task to end it; it does not when the factory
+        # calls it, in that task.
+        self._closed: bool = False
+        self._cancelled_by_close: bool = False
+
+        # The task running connect_loop(), which close() cancels, and how many cancels
+        # it had when the loop started (as asyncio.timeout() counts them).
+        self._loop_task: Task[None] | None = None
+        self._cancels_before: int = 0
+
+        # For wait_closed(): set while connect_loop() is not running (not the task's
+        # end: a caller may await connect_loop() in a task that goes on), and the done
+        # futures of the connections closed and not yet lost.
+        self._loop_done: Event = Event()
+        self._loop_done.set()
+        self._closing: list[Future[None]] = []
 
         self.back_off_connect_error: BackOffStrategy = ExponentialBackOff()
 
@@ -338,47 +377,149 @@ class ConnectionManager:
         self._connection_lost_sleep_before_reconnect: bool = False
 
     def close(self) -> None:
-        """Close current connection, if any, and stop reconnecting."""
-        self._is_closing.set()
-        if self._connection:
-            _LOGGER.info("Close connection and abort connect loop")
-            transport, _ = self._connection
-            transport.close()
-            self._connection = None
+        """Close the connection, if any, and stop connecting, for good.
+
+        A connect attempt in progress is cancelled, and an error from the transport
+        when closing is logged, not raised. The connection may still be open when this
+        returns; await wait_closed() to know when it is closed. A closed manager does
+        not connect again: once the loop has ended, connect_loop() returns at once.
+        Calling close() again does nothing.
+        """
+        if self._closed:
+            return  # a second cancel would get through connect_loop()
+        self._closed = True
+
+        # Called by the factory, in the loop's own task, close() does not cancel: the
+        # loop sees _closed when the factory returns. A factory that returns without
+        # awaiting again would leave the cancel pending, and on Python 3.12 uncancel()
+        # does not take a pending cancel back, so the task would end cancelled. From
+        # 3.13 uncancel() takes it back, but only when no other cancels are left
+        # (Task.uncancel() in asyncio/tasks.py). So when 3.12 is dropped, close() could
+        # cancel always, if connect_loop() also handles a task that had cancels when
+        # it started.
+        if self._loop_task is not None and self._loop_task is not current_task():
+            self._loop_task.cancel()
+            self._cancelled_by_close = True
+        self._close_connection()
+
+    async def wait_closed(self) -> None:
+        """Wait until connect_loop() has ended and the connections it closed are lost.
+
+        A connection that could neither be closed nor aborted (which is logged) is not
+        waited for. A serial port is locked until its transport has closed it, which
+        happens after close() returns; a new connection to the same port should wait
+        for this. It returns at once if connect_loop() is not running and no connection
+        is closing.
+
+        It waits until the transport reports the connection lost, so a caller that
+        must not wait without end should use asyncio.timeout(). Awaited in the task
+        running connect_loop(), such as from the factory, it would wait for itself.
+        """
+        # Look again after each wait: a loop cancelled from outside may have been
+        # started again meanwhile, and closed more connections.
+        while True:
+            await self._loop_done.wait()
+            if not (pending := [done for done in self._closing if not done.done()]):
+                return
+
+            # wait() leaves the futures alone if this is cancelled. Awaiting would
+            # cancel them, and a later wait_closed() would then not wait for them.
+            await wait(pending)
 
     async def connect_loop(self) -> None:
         """
         Connect to meter using connection factory, and keep reconnecting if connection is lost.
 
-        The connection is not reconnected on connection loss if close() was called on this instance.
+        close() ends the loop: it returns normally and closes its connection. Cancelled
+        otherwise, it closes its connection and lets the cancellation through. It
+        returns at once if the manager is closed, and raises RuntimeError if it is
+        already running. An error from the back-off strategy ends it with that error.
+
+        The cancels its task has when it starts are not its own; they are counted as
+        asyncio.timeout() counts them. A cancel requested before, and not yet
+        delivered, is therefore taken as such an old one: delivered in the factory, it
+        is then taken as a CancelledError the factory raised, a failed attempt.
         """
-        while not self._is_closing.is_set():
-            connect_task = create_task(self._try_connect())
-            closing_task = create_task(self._is_closing.wait())
-            await wait(
-                (connect_task, closing_task),
-                return_when=FIRST_COMPLETED,
-            )
+        if self._closed:
+            _LOGGER.debug("Connection manager is closed, not connecting")
+            return
+        if self._loop_task is not None:
+            msg = "connect_loop() is already running"
+            raise RuntimeError(msg)
 
-            if self._connection:
-                _, protocol = self._connection
-                done_task = ensure_future(protocol.done)
-                closing_task2 = create_task(self._is_closing.wait())
-                await wait(
-                    (done_task, closing_task2),
-                    return_when=FIRST_COMPLETED,
-                )
-
-                if not self._is_closing.is_set():
+        task = self._loop_task = current_task()
+        self._cancels_before = task.cancelling() if task is not None else 0
+        self._loop_done.clear()
+        try:
+            while True:
+                await self._try_connect()
+                if self._closed:
+                    # close() was called by the factory, or the factory went on after
+                    # the cancel of close(); if close() cancelled, that cancel is spent.
+                    if task is not None and self._cancelled_by_close:
+                        task.uncancel()
+                    return
+                if self._connection is not None:
+                    _, protocol = self._connection
+                    await protocol.done
                     _LOGGER.warning("Connection lost")
                     self._update_connection_lost_circuit_breaker()
+                    self._connection = None
+        except CancelledError:
+            # close() cancels this task to end it; that is a normal end.
+            if (
+                not self._cancelled_by_close
+                or task is None
+                or task.uncancel() > self._cancels_before
+            ):
+                raise
+        finally:
+            self._close_connection()
+            self._loop_task = None
+            self._loop_done.set()
+            _LOGGER.info("Connect loop done")
 
-                self._connection = None
+    def _close_connection(self) -> None:
+        if self._connection is not None:
+            _LOGGER.info("Close connection")
+            (transport, protocol), self._connection = self._connection, None
+            if self._close_transport(transport):
+                # More than one only if a loop cancelled from outside is started again
+                # before its connection is lost; those lost are dropped here.
+                self._closing = [done for done in self._closing if not done.done()]
 
-        # done closing if that was the case of connection loss
-        self._is_closing.clear()
+                # done is a future already; ensure_future() gives it the type wait()
+                # takes, for the type checker, and does nothing else.
+                self._closing.append(ensure_future(protocol.done))
 
-        _LOGGER.info("Connect loop done")
+    @staticmethod
+    def _close_transport(transport: BaseTransport) -> bool:
+        """Close the transport, or abort it if closing fails.
+
+        Return whether either did, that is whether the connection can be expected to be
+        reported lost. If not, it is not waited for.
+        """
+        try:
+            transport.close()
+        except Exception as ex:  # a failing close must not stop the cleanup
+            _LOGGER.warning(
+                "Error closing the connection, aborting it: %s", ex, exc_info=True
+            )
+        else:
+            return True
+
+        # BaseTransport has no abort(), but asyncio's Transport and DatagramTransport,
+        # pyserial-asyncio and serialx have.
+        abort = getattr(transport, "abort", None)
+        if abort is None:
+            _LOGGER.error("The connection cannot be aborted, it may still be open")
+            return False
+        try:
+            abort()
+        except Exception:
+            _LOGGER.exception("Error aborting the connection, it may still be open")
+            return False
+        return True
 
     def _update_connection_lost_circuit_breaker(self) -> None:
         now = datetime.datetime.utcnow()  # noqa: DTZ003 - only measures elapsed time
@@ -410,20 +551,29 @@ class ConnectionManager:
         return sleep_time
 
     async def _try_connect(self) -> None:
+        # A cancel in the back-off sleep is always a cancel of this task, so the sleep
+        # is outside the try: only the factory can raise a CancelledError of its own.
         sleep_time = self._get_back_off_time()
         if sleep_time > 0:
             await sleep(sleep_time)
+        try:
+            _LOGGER.debug("Try to connect")
+            self._connection = await self._connection_factory()
+        except CancelledError:
+            # A cancel of this task counts in cancelling(); one the factory raises, such
+            # as when a future it awaits is cancelled by someone else, does not.
+            task = current_task()
+            if task is not None and task.cancelling() > self._cancels_before:
+                raise  # this task is cancelled
 
-        if not self._is_closing.is_set():
-            try:
-                _LOGGER.debug("Try to connect")
-                self._connection = await self._connection_factory()
+            # The factory raised it of its own: a failed attempt like any other.
+            self._failed_attempt("Connect attempt cancelled by the factory")
+        except Exception as ex:  # noqa: BLE001 - keep the connection loop alive
+            self._failed_attempt("Error connecting: %s", ex)
+        else:
+            self.back_off_connect_error.reset()
 
-                self.back_off_connect_error.reset()
-            except CancelledError:
-                _LOGGER.debug("The operation was cancelled")
-                raise
-            except Exception as ex:  # noqa: BLE001 - keep the connection loop alive
-                self._connection = None
-                self.back_off_connect_error.failure()
-                _LOGGER.warning("Error connecting: %s", ex)
+    def _failed_attempt(self, message: str, *args: object) -> None:
+        self._connection = None
+        self.back_off_connect_error.failure()
+        _LOGGER.warning(message, *args)
