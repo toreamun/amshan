@@ -456,6 +456,13 @@ def _decode_item(item: DataSet) -> tuple[str, str | int | float | datetime]:
     obis = Obis.from_string(item.address)
     obis_group_cdr = obis.to_group_cdr_str()
     element_name = obis_map.obis_name_map.get(obis_group_cdr, obis_group_cdr)
+    if obis.a == 0 and obis.b:
+        # In DSMR, an abstract object with group B 1 to 4 belongs to an M-Bus device,
+        # such as a gas meter (DSMR P1 5.0.2, 6.12 and the example in 6.13). The key
+        # has no group B, so the value takes the field of the meter itself.
+        _LOGGER.debug(
+            "P1 line %s is of M-Bus device %d, keyed as %s", item, obis.b, element_name
+        )
 
     unit = item.values[0].unit.strip().lower() if item.values[0].unit else None
     value: str | int | float | datetime
