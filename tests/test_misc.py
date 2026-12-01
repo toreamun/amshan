@@ -127,7 +127,7 @@ class TestDataReadout:
             dlde.DataSetValue.parse("1*kW*h")
 
     def test_empty_content(self) -> None:
-        with pytest.raises(ValueError, match="no readout data"):
+        with pytest.raises(ValueError, match="no values"):
             dlde.decode_p1_readout_content(b"\r\n")
 
     def test_non_ascii_content(self) -> None:
