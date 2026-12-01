@@ -19,11 +19,7 @@ settings.load_profile("amshan")
 
 @pytest.fixture(autouse=True)
 async def cancel_leftover_tasks() -> AsyncIterator[None]:
-    """Cancel tasks a test leaves running, so they do not leak into other tests.
-
-    Known bug: ConnectionManager does not cancel its connect task on close; xfail tested in
-    test_meter_connection.py::test_connection_manager_close_stops_connect_task.
-    """
+    """Cancel tasks a test leaves running, so they do not leak into other tests."""
     before = asyncio.all_tasks()
     yield
     leftovers = asyncio.all_tasks() - before - {asyncio.current_task()}
