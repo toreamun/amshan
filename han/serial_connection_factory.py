@@ -5,7 +5,7 @@ from __future__ import annotations
 from asyncio import (
     AbstractEventLoop,
     Queue,
-    get_event_loop,
+    get_running_loop,
 )
 from collections.abc import Sequence
 from typing import Any, cast
@@ -45,7 +45,7 @@ async def create_serial_message_connection(
     return cast(
         MeterTransportProtocol,
         await serial_asyncio.create_serial_connection(
-            loop if loop else get_event_loop(),
+            loop if loop else get_running_loop(),
             lambda: SmartMeterMessageProtocol(
                 queue,
                 readers
@@ -80,7 +80,7 @@ async def create_serial_message_payload_connection(
     return cast(
         MeterTransportProtocol,
         await serial_asyncio.create_serial_connection(
-            loop if loop else get_event_loop(),
+            loop if loop else get_running_loop(),
             lambda: SmartMeterMessagePayloadProtocol(
                 queue,
                 readers

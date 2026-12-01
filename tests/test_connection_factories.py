@@ -78,13 +78,14 @@ async def test_tcp_message_connection_with_default_readers(
         transport.close()
 
 
+@pytest.mark.parametrize("given_loop", [True, False], ids=["given loop", "no loop"])
 async def test_tcp_payload_connection(
-    meter_server: tuple[str, int, list[bytes]],
+    meter_server: tuple[str, int, list[bytes]], given_loop: bool
 ) -> None:
     host, port, to_send = meter_server
     to_send.append(FRAME)
     queue: asyncio.Queue[bytes] = asyncio.Queue()
-    loop = asyncio.get_running_loop()
+    loop = asyncio.get_running_loop() if given_loop else None
 
     (
         transport,
