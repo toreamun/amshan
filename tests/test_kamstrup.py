@@ -1030,7 +1030,6 @@ def test_kamstrup_null_value_followed_by_null_data_is_counted() -> None:
     assert decoded["voltage_l1"] == 230
 
 
-@pytest.mark.xfail(strict=True, reason="the scaled currents have floating point noise")
 @pytest.mark.parametrize(
     ("meter_type", "scaler"),
     [("6841131BN243101040", -2), ("6851131BN243101040", -3)],
