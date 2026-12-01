@@ -925,10 +925,10 @@ def test_kamstrup_current_has_direct_scaling_without_ct_meter_type(
 ) -> None:
     items = [meter_type] if meter_type else []
     decoded = kamstrup.decode_frame_content(
-        kamstrup_list(*items, kamstrup_current("1.1.31.7.0.255", 1234))
+        kamstrup_list(*items, kamstrup_current("1.1.31.7.0.255", 481))
     )
 
-    assert decoded["current_l1"] == 12.34
+    assert decoded["current_l1"] == 4.81
 
 
 def test_kamstrup_negative_value_is_scaled() -> None:
@@ -1038,6 +1038,7 @@ def test_kamstrup_null_value_followed_by_null_data_is_counted() -> None:
 def test_kamstrup_current_is_the_nearest_float_to_the_scaled_value(
     meter_type: str, scaler: int
 ) -> None:
+    """Scaled currents are the decimal value as a float, without floating point noise."""
     wrong = []
     for value in range(0, 10_000, 37):
         decoded = kamstrup.decode_frame_content(
@@ -1051,3 +1052,64 @@ def test_kamstrup_current_is_the_nearest_float_to_the_scaled_value(
             wrong.append((value, decoded))
 
     assert wrong == []
+
+
+DIRECT_METER = "6841131BN243101040"
+CT_METER = "6851131BN243101040"
+
+
+@pytest.mark.parametrize(
+    ("meter_type", "value", "expected"),
+    [
+        (DIRECT_METER, frames.double_long(-35), -0.35),
+        (CT_METER, frames.double_long(-9), -0.009),
+        (DIRECT_METER, frames.double_long(2147483633), 21474836.33),
+        (CT_METER, frames.double_long(2147483635), 2147483.635),
+        (DIRECT_METER, frames.double_long_unsigned(4294967291), 42949672.91),
+        (CT_METER, frames.double_long_unsigned(4294967293), 4294967.293),
+    ],
+    ids=[
+        "direct-negative",
+        "ct-negative",
+        "direct-large",
+        "ct-large",
+        "direct-unsigned",
+        "ct-unsigned",
+    ],
+)
+@pytest.mark.parametrize(
+    ("code", "field"),
+    [
+        ("1.1.31.7.0.255", "current_l1"),
+        ("1.1.51.7.0.255", "current_l2"),
+        ("1.1.71.7.0.255", "current_l3"),
+    ],
+)
+def test_kamstrup_negative_and_large_currents_on_all_phases_are_rounded(
+    meter_type: str, value: bytes, expected: float, code: str, field: str
+) -> None:
+    """The values give floating point noise when they are scaled without rounding."""
+    decoded = kamstrup.decode_frame_content(
+        KAMSTRUP_HEADER + kamstrup_body(meter_type, frames.obis(code) + value)
+    )
+
+    assert decoded[field] == expected
+
+
+@pytest.mark.parametrize("meter_type", ["6841131BN243101040", "6851131BN243101040"])
+@pytest.mark.parametrize(
+    "code", ["1.1.1.8.0.255", "1.1.2.8.0.255", "1.1.3.8.0.255", "1.1.4.8.0.255"]
+)
+def test_kamstrup_energy_with_scaler_one_stays_an_integer(
+    meter_type: str, code: str
+) -> None:
+    decoded = kamstrup.decode_frame_content(
+        KAMSTRUP_HEADER
+        + kamstrup_body(
+            meter_type, frames.obis(code) + frames.double_long_unsigned(7745250)
+        )
+    )
+    (energy,) = (v for k, v in decoded.items() if k.endswith("_total"))
+
+    assert energy == 77452500
+    assert type(energy) is int
