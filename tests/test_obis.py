@@ -70,6 +70,7 @@ class TestToTupple:
         ((None, 0, 1, 8, 1, None), "0:1.8.1"),
         ((1, 1, 1, 8, 1, None), "1-1:1.8.1"),
         ((None, None, 1, 8, 0, None), "1.8.0"),
+        ((0, 0, 1, 8, 0, 0), "0-0:1.8.0*0"),
     ],
 )
 def test_obis_reduced_string(groups: tuple[int | None, ...], expected: str) -> None:
@@ -78,3 +79,15 @@ def test_obis_reduced_string(groups: tuple[int | None, ...], expected: str) -> N
 
 def test_obis_str_with_zero_group() -> None:
     assert str(Obis.from_string("1.0.1.8.0.255")) == "1.0.1.8.0.255"
+
+
+@pytest.mark.parametrize(
+    ("code", "expected"),
+    [
+        ("1.0.1.8.0.0", "1.0.1.8.0.0"),
+        ("0-0:1.0.0", "0-0:1.0.0"),
+        ("1.8.0", "1.8.0"),
+    ],
+)
+def test_obis_str_writes_every_given_group(code: str, expected: str) -> None:
+    assert str(Obis.from_string(code)) == expected
