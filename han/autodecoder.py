@@ -73,12 +73,15 @@ class AutoDecoder:
     def __init__(self) -> None:
         """Initialize AutoDecoder."""
         self.__previous_success: str | None = None
+
         # Family of the last message only one decoder could decode.
         self.__known_family: str | None = None
+
         # What has already been logged above debug level (an unexpected error by decoder
         # and error type, an error reading the payload by message class, a set of
         # decoders that accepted the same message, or that a message was encrypted).
         self.__logged_once: set[tuple[object, ...]] = set()
+
         # Messages in a row that could not be decoded, and how many of them were
         # encrypted.
         self.__not_decoded_in_a_row = 0
