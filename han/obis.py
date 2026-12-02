@@ -19,7 +19,6 @@ from dataclasses import dataclass
 from enum import Enum, auto
 from re import Pattern
 from re import compile as compile_regex
-from typing import Any
 
 REDUCED_OBIS_PATTERN = r"((?P<AR>\d{0,3}){1}-)?((?P<BR>\d{0,3}){1}:)?((?P<CR>\d{0,3})\.)(?P<DR>\d{0,3})?(\.(?P<ER>\d{0,3}))?(\*(?P<FR>\d{0,3}))?"
 STANDARD_OBIS_PATTERN = r"(?P<AS>\d{0,3})\.(?P<BS>\d{0,3})\.(?P<CS>\d{0,3})\.(?P<DS>\d{0,3})\.(?P<ES>\d{0,3})\.(?P<FS>\d{0,3})?"
@@ -171,10 +170,12 @@ class Obis:
 
         return obis_code
 
-    def __eq__(self, other: Any) -> bool:
+    def __eq__(self, other: object) -> bool:
         """Return True if both instances represents the same obis code."""
         if isinstance(other, Obis):
             return self._groups == other._groups
+        if not isinstance(other, str):
+            return NotImplemented
         try:
             other_obis = Obis.from_string(other)
         except ValueError:

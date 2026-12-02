@@ -163,15 +163,13 @@ class TestObis:
         assert hash(code) == hash(Obis.from_string("1.1.31.7.1.255"))
         assert repr(code) == "1.1.31.7.1.255"
 
-    @pytest.mark.xfail(
-        strict=True, raises=TypeError, reason="other types are read as OBIS text"
-    )
     @pytest.mark.parametrize("other", [None, 5, b"1.1.31.7.1.255"])
     def test_an_obis_is_not_equal_to_other_types(self, other: object) -> None:
         code = Obis.from_string("1.1.31.7.1.255")
 
         assert code != other
         assert not code == other  # noqa: SIM201 - == and != are tested apart
+        assert other != code
 
 
 class TestHdlcFrameReader:
