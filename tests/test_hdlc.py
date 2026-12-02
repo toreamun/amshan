@@ -40,7 +40,7 @@ class TestHdlcFrameReader:
 
         assert frames is not None
         assert len(frames) == 1
-        assert frames[0].is_good_ffc
+        assert frames[0].is_good_fcs
         assert frames[0].is_expected_length
         assert (
             frames[0].payload
@@ -58,7 +58,7 @@ class TestHdlcFrameReader:
 
         assert frames is not None
         assert len(frames) == 1
-        assert frames[0].is_good_ffc
+        assert frames[0].is_good_fcs
         assert frames[0].is_expected_length
         assert (
             frames[0].payload
@@ -81,7 +81,7 @@ class TestHdlcFrameReader:
 
         assert frames is not None
         assert len(frames) == 1
-        assert frames[0].is_good_ffc
+        assert frames[0].is_good_fcs
         assert frames[0].is_expected_length
         assert frames[0].payload == bytes.fromhex(FRAME_SHORT_INFO)[8:-2]
 
@@ -94,7 +94,7 @@ class TestHdlcFrameReader:
 
         assert frames is not None
         assert len(frames) == 1
-        assert frames[0].is_good_ffc
+        assert frames[0].is_good_fcs
         assert frames[0].is_expected_length
         assert frames[0].header.header_check_sequence is not None
         assert frames[0].payload is None
@@ -138,10 +138,10 @@ class TestHdlcFrameReader:
 
         assert frames is not None
         assert len(frames) == 2
-        assert frames[0].is_good_ffc
+        assert frames[0].is_good_fcs
         assert frames[0].is_expected_length
         assert frames[0].payload == bytes.fromhex(FRAME_SHORT_INFO)[8:-2]
-        assert frames[1].is_good_ffc
+        assert frames[1].is_good_fcs
         assert frames[1].is_expected_length
         assert frames[1].payload is None
 
@@ -161,10 +161,10 @@ class TestHdlcFrameReader:
 
         assert frames is not None
         assert len(frames) == 2
-        assert frames[0].is_good_ffc
+        assert frames[0].is_good_fcs
         assert frames[0].is_expected_length
         assert frames[0].payload == bytes.fromhex(FRAME_SHORT_INFO)[8:-2]
-        assert frames[1].is_good_ffc
+        assert frames[1].is_good_fcs
         assert frames[1].is_expected_length
         assert frames[1].payload is None
 
@@ -188,10 +188,10 @@ class TestHdlcFrameReader:
 
         assert frames is not None
         assert len(frames) == 2
-        assert frames[0].is_good_ffc
+        assert frames[0].is_good_fcs
         assert frames[0].is_expected_length
         assert frames[0].payload == bytes.fromhex(FRAME_SHORT_INFO)[8:-2]
-        assert frames[1].is_good_ffc
+        assert frames[1].is_good_fcs
         assert frames[1].is_expected_length
         assert frames[1].payload is None
 
@@ -206,7 +206,7 @@ class TestHdlcFrameReader:
 
         assert frames is not None
         assert len(frames) == 1
-        assert frames[0].is_good_ffc
+        assert frames[0].is_good_fcs
         assert frames[0].is_expected_length
         assert frames[0].header.header_check_sequence is not None
         assert frames[0].payload == bytes.fromhex("7e7d03")
@@ -509,7 +509,7 @@ class TestHdlcFrame:
         assert len(frame) == 0
         assert frame.payload is None
         assert frame.frame_check_sequence is None
-        assert frame.is_good_ffc is False
+        assert frame.is_good_fcs is False
         assert frame.is_expected_length is False
 
     def test_empty_info_frame(self) -> None:
@@ -526,7 +526,7 @@ class TestHdlcFrame:
         assert len(frame) == len(frame_data)
         assert frame.payload is None
         assert frame.frame_check_sequence == int(FRAME_EMPTY_INFO[-4:], 16)
-        assert frame.is_good_ffc
+        assert frame.is_good_fcs
         assert frame.is_expected_length
 
     def test_short_info_frame(self) -> None:
@@ -543,7 +543,7 @@ class TestHdlcFrame:
         assert len(frame) == len(frame_data)
         assert frame.payload == bytes.fromhex(FRAME_SHORT_INFO)[-4:-2]
         assert frame.frame_check_sequence == int(FRAME_SHORT_INFO[-4:], 16)
-        assert frame.is_good_ffc
+        assert frame.is_good_fcs
         assert frame.is_expected_length
 
 
@@ -934,7 +934,7 @@ def _aidon_frame() -> bytes:
 
 
 def _valid(read: list[hdlc.HdlcFrame]) -> list[bytes]:
-    return [f.as_bytes for f in read if f.is_good_ffc and f.is_expected_length]
+    return [f.as_bytes for f in read if f.is_good_fcs and f.is_expected_length]
 
 
 @pytest.mark.parametrize("cut", [5, 9, 20, 30])
@@ -1231,7 +1231,7 @@ def test_corrupted_frame_with_flag_in_data_does_not_cost_following_frames() -> N
     )
 
     assert len(read) >= 3
-    assert not read[0].is_good_ffc
+    assert not read[0].is_good_fcs
     assert _valid(read) == [frame[1:-1]] * 2
 
 
@@ -1252,7 +1252,7 @@ def test_truncated_stuffed_frame_does_not_cost_the_next_frame() -> None:
     read = reader.read(frame[:30] + frame)
 
     assert len(read) == 2
-    assert not read[0].is_good_ffc
+    assert not read[0].is_good_fcs
     assert _valid(read) == [frame[1:-1]]
 
 
@@ -1503,3 +1503,14 @@ def test_frame_without_information_field_and_longest_addresses_is_valid(
     read = hdlc.HdlcFrameReader(use_octet_stuffing=stuffing).read(data)
 
     assert [(f.as_bytes, f.is_valid) for f in read] == [(short[1:-1], True)]
+
+
+def test_is_good_ffc_is_deprecated() -> None:
+    reader = hdlc.HdlcFrameReader(use_octet_stuffing=False)
+    (frame,) = reader.read(frames.hdlc_frame(frames.data_notification(b"\x00")))
+
+    with pytest.warns(DeprecationWarning, match="is_good_fcs") as record:
+        good = frame.is_good_ffc
+
+    assert good is frame.is_good_fcs
+    assert record[0].filename == __file__  # points at the caller

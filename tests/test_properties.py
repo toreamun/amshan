@@ -189,12 +189,12 @@ def test_hdlc_reader_recovers_after_truncated_frames(
 
     read = read_all(hdlc.HdlcFrameReader(use_octet_stuffing=False), split(stream, cuts))
 
-    valid = [f.as_bytes for f in read if f.is_good_ffc and f.is_expected_length]
+    valid = [f.as_bytes for f in read if f.is_good_fcs and f.is_expected_length]
     assert valid[: len(expected)] == expected
 
 
 def _reader_result(frames_read: list[hdlc.HdlcFrame]) -> list[tuple[bytes, bool, bool]]:
-    return [(f.as_bytes, f.is_good_ffc, f.is_expected_length) for f in frames_read]
+    return [(f.as_bytes, f.is_good_fcs, f.is_expected_length) for f in frames_read]
 
 
 @given(
@@ -252,5 +252,5 @@ def test_hdlc_reader_recovers_frames_between_any_garbage(
 
     read = read_all(hdlc.HdlcFrameReader(use_octet_stuffing=False), split(stream, cuts))
 
-    valid = [f.as_bytes for f in read if f.is_good_ffc and f.is_expected_length]
+    valid = [f.as_bytes for f in read if f.is_good_fcs and f.is_expected_length]
     assert valid[: len(items)] == [f[1:-1] for f, _ in items]

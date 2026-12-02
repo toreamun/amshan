@@ -107,6 +107,7 @@ import warnings
 from typing import cast
 
 from han import fastframecheck
+from han._deprecation import warn_deprecated
 from han.common import MeterMessageBase, MeterMessageType, MeterReaderBase
 
 _LOGGER = logging.getLogger(__name__)
@@ -155,7 +156,7 @@ class HdlcFrameHeader:
             and self._is_header_good is None
             and len(self._frame) == self._control_position + 3
         ):
-            self._is_header_good = self._frame.is_good_ffc
+            self._is_header_good = self._frame.is_good_fcs
 
     @property
     def is_header_good(self) -> bool | None:
@@ -314,7 +315,7 @@ class HdlcFrame(MeterMessageBase):
     """
     Use this class to read HDLC frames by calling append for each byte.
 
-    is_good_ffc is true when the frame check sequence over the octets appended so far
+    is_good_fcs is true when the frame check sequence over the octets appended so far
     is right. This can be the case both when the header is read and when the whole
     frame is read.
     """
@@ -355,7 +356,7 @@ class HdlcFrame(MeterMessageBase):
         # can have a correct FCS by chance. For a frame without information field the
         # check is that of its FCS.
         return (
-            self.is_good_ffc
+            self.is_good_fcs
             and self.is_expected_length
             and self._header.is_header_good is True
         )
@@ -370,13 +371,19 @@ class HdlcFrame(MeterMessageBase):
         return bytes(self._frame_data)
 
     @property
-    def is_good_ffc(self) -> bool:
+    def is_good_fcs(self) -> bool:
         """
-        Return Current Fast Frame Check calculation state.
+        Return whether the frame check sequence over the octets so far is good.
 
         Can be true for both end of header and body.
         """
         return self._ffc.is_good
+
+    @property
+    def is_good_ffc(self) -> bool:
+        """Return whether the frame check sequence is good. Deprecated: use is_good_fcs."""
+        warn_deprecated("HdlcFrame.is_good_ffc", "HdlcFrame.is_good_fcs")
+        return self.is_good_fcs
 
     @property
     def is_expected_length(self) -> bool:
@@ -487,14 +494,14 @@ class HdlcFrameReader(MeterReaderBase[HdlcFrame]):
                         "Frame of %s length %d received with %s checksum%s",
                         "expected" if frame.is_expected_length else "unexpected",
                         len(frame),
-                        "good" if frame.is_good_ffc else "bad",
+                        "good" if frame.is_good_fcs else "bad",
                         # the octets after unescaping, when the checksum is bad
-                        "." if frame.is_good_ffc else f": {frame.as_bytes.hex()}",
+                        "." if frame.is_good_fcs else f": {frame.as_bytes.hex()}",
                     )
                 frames_received.append(frame)
                 if (
                     not self._use_octet_stuffing
-                    and not frame.is_good_ffc
+                    and not frame.is_good_fcs
                     and self.FLAG_SEQUENCE in self._raw_frame_data
                 ):
                     # A broken frame that reached its length exactly at a flag may hold

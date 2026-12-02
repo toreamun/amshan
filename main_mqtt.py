@@ -96,7 +96,7 @@ def _dump_to_file(dump_data: bytes) -> None:
 
 def _hdlc_frame_received(frame: hdlc.HdlcFrame) -> None:
     payload = frame.payload
-    if frame.is_good_ffc and frame.is_expected_length and payload is not None:
+    if frame.is_good_fcs and frame.is_expected_length and payload is not None:
         LOG.debug("Got frame info content: %s", payload.hex())
         decoded_frame = decoder.decode_message_payload(payload)
         if decoded_frame:
