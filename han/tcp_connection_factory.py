@@ -6,11 +6,11 @@ from asyncio import (
     AbstractEventLoop,
     BaseProtocol,
     Queue,
-    get_running_loop,
 )
 from collections.abc import Sequence
 from typing import Any, cast
 
+from han._deprecation import UNSET, factory_loop
 from han.common import (
     MeterMessageBase,
     MeterReaderBase,
@@ -26,8 +26,8 @@ from han.meter_connection import (
 
 async def create_tcp_message_connection(
     queue: Queue[MeterMessageBase],
-    loop: AbstractEventLoop | None,
-    readers: Sequence[MeterReaderBase[Any]] | None,
+    loop: AbstractEventLoop | None = UNSET,
+    readers: Sequence[MeterReaderBase[Any]] | None = None,
     *args: Any,
     **kwargs: Any,
 ) -> MeterTransportProtocol:
@@ -35,13 +35,13 @@ async def create_tcp_message_connection(
     Create TCP connection using SmartMeterMessageProtocol.
 
     :param queue: Queue for received data readouts
-    :param loop: The event handler
-    :param readers: message reader(s).
-    :param args: Passed to the loop.create_connection
+    :param loop: Deprecated and goes in 3.0, which uses the running loop.
+    :param readers: message reader(s). None or an empty sequence means all.
+    :param args: Passed to the loop.create_connection. Passing them by position is deprecated: pass them as keywords.
     :param kwargs: Passed to the loop.create_connection
     :return: Tuple of transport and protocol
     """
-    loop = loop if loop else get_running_loop()
+    loop = factory_loop("create_tcp_message_connection", loop, args)
     return cast(
         MeterTransportProtocol,
         await loop.create_connection(
@@ -65,8 +65,8 @@ async def create_tcp_message_connection(
 
 async def create_tcp_message_payload_connection(
     queue: Queue[bytes],
-    loop: AbstractEventLoop | None,
-    readers: Sequence[MeterReaderBase[Any]] | None,
+    loop: AbstractEventLoop | None = UNSET,
+    readers: Sequence[MeterReaderBase[Any]] | None = None,
     *args: Any,
     **kwargs: Any,
 ) -> MeterTransportProtocol:
@@ -74,13 +74,13 @@ async def create_tcp_message_payload_connection(
     Create TCP connection using SmartMeterMessagePayloadProtocol.
 
     :param queue: Queue for received data readout content
-    :param loop: The event handler
-    :param readers: message reader(s).
-    :param args: Passed to the loop.create_connection
+    :param loop: Deprecated and goes in 3.0, which uses the running loop.
+    :param readers: message reader(s). None or an empty sequence means all.
+    :param args: Passed to the loop.create_connection. Passing them by position is deprecated: pass them as keywords.
     :param kwargs: Passed to the loop.create_connection
     :return: Tuple of transport and protocol
     """
-    loop = loop if loop else get_running_loop()
+    loop = factory_loop("create_tcp_message_payload_connection", loop, args)
     return cast(
         MeterTransportProtocol,
         await loop.create_connection(
