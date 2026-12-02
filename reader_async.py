@@ -8,7 +8,7 @@ import json
 import logging
 import signal
 import sys
-from asyncio import Queue, Task, create_task, get_event_loop, run
+from asyncio import Queue, Task, create_task, get_running_loop, run
 from typing import Any
 
 from han import autodecoder
@@ -117,7 +117,7 @@ def _log_processing_failure(task: Task[None]) -> None:
 async def main() -> None:
     """Start reading."""
     args = _get_arg_parser().parse_args()
-    loop = get_event_loop()
+    loop = get_running_loop()  # for the signal handlers
 
     queue: Queue[bytes] = Queue()
 
@@ -126,15 +126,11 @@ async def main() -> None:
 
     async def tcp_connection_factory() -> MeterTransportProtocol:
         host, port = args.hostandport
-        return await create_tcp_message_payload_connection(
-            queue, loop, None, host, port
-        )
+        return await create_tcp_message_payload_connection(queue, host=host, port=port)
 
     async def serial_connection_factory() -> MeterTransportProtocol:
         return await create_serial_message_payload_connection(
             queue,
-            None,
-            None,
             url=args.serialdevice,
             baudrate=args.ser_baudrate,
             parity=args.ser_parity,
@@ -149,6 +145,7 @@ async def main() -> None:
         connection_manager = ConnectionManager(connection_factory)
         loop.add_signal_handler(signal.SIGINT, connection_manager.close)
         await connection_manager.connect_loop()
+        await connection_manager.wait_closed()  # until the port is free again
     else:
         # use low-level transport and protocol
         transport, protocol = await connection_factory()
