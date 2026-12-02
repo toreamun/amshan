@@ -138,7 +138,7 @@ def _normalize_parsed_items(
         if element_name == obis_map.FIELD_METER_DATETIME or hasattr(
             measure.value, "datetime"
         ):
-            if (time := cosem.date_time_value(measure.value)) is not None:
+            if (time := cosem._date_time_value(measure.value)) is not None:
                 dictionary[element_name] = time
         elif isinstance(measure.value, int) and (
             scale := field_scaling.get(measure.obis)
@@ -161,7 +161,7 @@ def normalize_parsed_frame(
     header_time = frame.information.DateTime
     if (
         header_time is not None
-        and (time := cosem.date_time_value(header_time)) is not None
+        and (time := cosem._date_time_value(header_time)) is not None
     ):
         dictionary[obis_map.FIELD_METER_DATETIME] = time
     return dictionary

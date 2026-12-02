@@ -645,8 +645,8 @@ def test_reader_buffers_are_bounded(first: bytes, repeated: bytes) -> None:
     for _ in range(1000):
         reader.read(repeated)
 
-    assert len(reader._buffer) <= dlde.MAX_BUFFER_LENGTH
-    assert len(reader._raw_data) <= dlde.MAX_BUFFER_LENGTH
+    assert len(reader._buffer) <= dlde._MAX_BUFFER_LENGTH
+    assert len(reader._raw_data) <= dlde._MAX_BUFFER_LENGTH
 
 
 def p1_readout_of_length(length: int) -> bytes:
@@ -659,7 +659,7 @@ def p1_readout_of_length(length: int) -> bytes:
 @pytest.mark.parametrize("over", [0, 1])
 def test_reader_discards_readout_over_the_limit(over: int) -> None:
     reader = ModeDReader()
-    readout = p1_readout_of_length(dlde.MAX_BUFFER_LENGTH + over)
+    readout = p1_readout_of_length(dlde._MAX_BUFFER_LENGTH + over)
 
     readouts = reader.read(readout)
 
@@ -673,7 +673,7 @@ def test_reader_finds_readout_after_too_long_line(
 ) -> None:
     reader = ModeDReader()
     readout = p1_power(2)
-    stream = IDENT + CRLF + b"x" * (dlde.MAX_BUFFER_LENGTH + 10) + readout
+    stream = IDENT + CRLF + b"x" * (dlde._MAX_BUFFER_LENGTH + 10) + readout
     split = len(stream) - len(readout) + readout.index(b"\n")
     if not split_before_line_feed:
         split = len(stream)
@@ -693,7 +693,7 @@ def test_reader_keeps_ident_line_after_long_noise_without_line_feed() -> None:
     reader = ModeDReader()
     readout = p1_power(1)
 
-    assert reader.read(b"x" * (dlde.MAX_BUFFER_LENGTH + 100) + readout[:5]) == []
+    assert reader.read(b"x" * (dlde._MAX_BUFFER_LENGTH + 100) + readout[:5]) == []
     assert valid_bytes(reader.read(readout[5:])) == [readout]
 
 
@@ -702,7 +702,7 @@ def test_reader_keeps_ident_line_with_start_character_after_long_noise() -> None
     readout = frames.p1_readout("ABC5A/B", ["1-0:1.7.0(00.123*kW)"])
     split = readout.index(b"\r\n")
 
-    reader.read(b"x" * (dlde.MAX_BUFFER_LENGTH + 100) + readout[:split])
+    reader.read(b"x" * (dlde._MAX_BUFFER_LENGTH + 100) + readout[:split])
 
     assert valid_bytes(reader.read(readout[split:])) == [readout]
 

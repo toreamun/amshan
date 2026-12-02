@@ -57,7 +57,7 @@ finds out from what follows:
 - **The header cannot be right.** After each octet the header read so far is
   checked: the first octet must have frame format type 3, the frame length must not
   be shorter than the shortest frame, the addresses must end within the longest the
-  Green Book allows (see ``MAX_ADDRESSES_END``), and the HCS must be correct. A
+  Green Book allows (see ``_MAX_ADDRESSES_END``), and the HCS must be correct. A
   header that fails is given up at once, so the frames after it are not swallowed
   until its length has passed.
 - **The frame passes its length,** or ends at its length with a bad frame check
@@ -112,18 +112,18 @@ from han.common import MeterMessageBase, MeterMessageType, MeterReaderBase
 _LOGGER = logging.getLogger(__name__)
 
 # The frame format field is the first two octets after the opening flag.
-FRAME_FORMAT_LENGTH = 2
+_FRAME_FORMAT_LENGTH = 2
 # Format type of HDLC frame format type 3, the first four bits of the frame format
 # field (Green Book Ed. 9, 8.4.1.3).
-FRAME_FORMAT_TYPE_3 = 0b1010
+_FRAME_FORMAT_TYPE_3 = 0b1010
 # The control field follows the frame format field and the two addresses. One of them
 # is the client address, one octet, and the other the server address, one, two or
 # four octets (Green Book Ed. 9, 8.4.2.2), so the addresses end within the first
 # this many octets after the opening flag. Only the sum is checked, not each address.
-MAX_ADDRESSES_END = FRAME_FORMAT_LENGTH + 1 + 4
+_MAX_ADDRESSES_END = _FRAME_FORMAT_LENGTH + 1 + 4
 # The shortest frame: frame format, two one-octet addresses, control and FCS. A frame
 # without information field has no HCS (Green Book Ed. 9, 8.4.1.6).
-MIN_FRAME_LENGTH = FRAME_FORMAT_LENGTH + 1 + 1 + 1 + 2
+_MIN_FRAME_LENGTH = _FRAME_FORMAT_LENGTH + 1 + 1 + 1 + 2
 
 
 class HdlcFrameHeader:
@@ -146,7 +146,7 @@ class HdlcFrameHeader:
         # extended address is incomplete.
         if (
             self._control_position is None
-            and len(self._frame) > FRAME_FORMAT_LENGTH + 1
+            and len(self._frame) > _FRAME_FORMAT_LENGTH + 1
         ):
             self._control_position = self._get_control_field_position()
 
@@ -167,7 +167,7 @@ class HdlcFrameHeader:
         """Return the value of frame format if the value has been read."""
         # Two octets: format type (4 bits), segmentation bit (1 bit) and frame length
         # (11 bits) (Green Book Ed. 9, 8.4.1.3).
-        if len(self._frame) >= FRAME_FORMAT_LENGTH:
+        if len(self._frame) >= _FRAME_FORMAT_LENGTH:
             return self._frame.as_bytes[0] << 8 | self._frame.as_bytes[1]
         return None
 
@@ -208,8 +208,8 @@ class HdlcFrameHeader:
 
         The client address shall always be expressed on one byte.
         """
-        if len(self._frame) >= FRAME_FORMAT_LENGTH:
-            return self._get_address(FRAME_FORMAT_LENGTH)
+        if len(self._frame) >= _FRAME_FORMAT_LENGTH:
+            return self._get_address(_FRAME_FORMAT_LENGTH)
         return None
 
     @property
@@ -224,7 +224,7 @@ class HdlcFrameHeader:
         """
         destination_adr = self.destination_address
         if destination_adr is not None:
-            return self._get_address(FRAME_FORMAT_LENGTH + len(destination_adr))
+            return self._get_address(_FRAME_FORMAT_LENGTH + len(destination_adr))
         return None
 
     @property
@@ -306,7 +306,7 @@ class HdlcFrameHeader:
         if destination_adr is not None:
             source_adr = self.source_address
             if source_adr is not None:
-                return FRAME_FORMAT_LENGTH + len(destination_adr) + len(source_adr)
+                return _FRAME_FORMAT_LENGTH + len(destination_adr) + len(source_adr)
         return None
 
 
@@ -637,12 +637,12 @@ class HdlcFrameReader(MeterReaderBase[HdlcFrame]):
             reason = None if header.is_header_good else "Wrong HCS"
             looks_like_frame = True
         elif len(frame) == 1:
-            is_type_3 = frame.as_bytes[0] >> 4 == FRAME_FORMAT_TYPE_3
+            is_type_3 = frame.as_bytes[0] >> 4 == _FRAME_FORMAT_TYPE_3
             reason = None if is_type_3 else "Not frame format type 3"
-        elif len(frame) == FRAME_FORMAT_LENGTH:
-            is_long_enough = cast(int, header.frame_length) >= MIN_FRAME_LENGTH
+        elif len(frame) == _FRAME_FORMAT_LENGTH:
+            is_long_enough = cast(int, header.frame_length) >= _MIN_FRAME_LENGTH
             reason = None if is_long_enough else "Frame length too short"
-        elif header.information_position is None and len(frame) >= MAX_ADDRESSES_END:
+        elif header.information_position is None and len(frame) >= _MAX_ADDRESSES_END:
             reason = "Address too long"
             looks_like_frame = True
         else:
@@ -661,7 +661,7 @@ class HdlcFrameReader(MeterReaderBase[HdlcFrame]):
         # frame is plausible.
         frame = cast(HdlcFrame, self._frame)
         return frame.header.header_check_sequence is None and (
-            len(frame) < FRAME_FORMAT_LENGTH
+            len(frame) < _FRAME_FORMAT_LENGTH
             or len(frame) < cast(int, frame.header.frame_length)
         )
 

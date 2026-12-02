@@ -67,7 +67,7 @@ LF_CHARACTER = 0x0A
 # about 11 520 characters: DSMR P1 5.0.2, 6.1 requires 115200 baud, 8N1 (10 bits per
 # character), and the whole telegram within one second; 16383 leaves room above that.
 # The example in DSMR P1 4.2.2, 5.13 is about 1100 bytes.
-MAX_BUFFER_LENGTH = 16383
+_MAX_BUFFER_LENGTH = 16383
 
 
 # Identification line: "/", the manufacturer's three letter FLAG ID, a digit (5 in
@@ -333,13 +333,13 @@ class ModeDReader(MeterReaderBase[DataReadout]):
             if readout is not None:
                 readouts_received.append(readout)
 
-        if len(self._buffer) > MAX_BUFFER_LENGTH:
+        if len(self._buffer) > _MAX_BUFFER_LENGTH:
             # Keep the end from the first "/" within the limit, which may be the
             # start of a readout that is still arriving. (Not the last "/", as the
             # identification line may have one too.)
             _LOGGER.debug("Line without line feed is too long, discarding it")
             start = self._buffer.find(
-                START_CHARACTER_HEX, len(self._buffer) - MAX_BUFFER_LENGTH
+                START_CHARACTER_HEX, len(self._buffer) - _MAX_BUFFER_LENGTH
             )
             del self._buffer[: start if start >= 0 else len(self._buffer)]
             self._raw_data.clear()
@@ -367,7 +367,7 @@ class ModeDReader(MeterReaderBase[DataReadout]):
         else:
             self._raw_data.extend(line)
 
-        if len(self._raw_data) > MAX_BUFFER_LENGTH:
+        if len(self._raw_data) > _MAX_BUFFER_LENGTH:
             _LOGGER.debug("Readout is too long, discarding it")
             self._raw_data.clear()
             # The line may hold the start of the next readout after noise.
