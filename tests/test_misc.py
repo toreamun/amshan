@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import operator
+from collections.abc import Callable
 from datetime import datetime
 
 import pytest
@@ -158,11 +160,48 @@ class TestObis:
         code = Obis.from_string("1.1.31.7.1.255")
 
         assert code == Obis.from_string("1.1.31.7.1.255")
-        assert code == "1.1.31.7.1.255"
-        assert code != "not obis"
         assert hash(code) == hash(Obis.from_string("1.1.31.7.1.255"))
         assert repr(code) == "1.1.31.7.1.255"
 
+    @pytest.mark.filterwarnings("error::DeprecationWarning")
+    def test_comparing_obis_with_obis_gives_no_warning(self) -> None:
+        code = Obis.from_string("1.1.31.7.1.255")
+
+        assert code == Obis.from_string("1.1.31.7.1.255")
+        assert code != Obis.from_string("1.1.31.7.2.255")
+
+    @pytest.mark.parametrize(
+        ("compare", "left", "right", "expected"),
+        [
+            pytest.param(operator.eq, "code", "1.1.31.7.1.255", True, id="=="),
+            pytest.param(operator.ne, "code", "1.1.31.7.1.255", False, id="!="),
+            pytest.param(operator.eq, "code", "not obis", False, id="== not obis"),
+            pytest.param(operator.ne, "code", "not obis", True, id="!= not obis"),
+            pytest.param(
+                operator.eq, "1.1.31.7.1.255", "code", True, id="reflected =="
+            ),
+            pytest.param(
+                operator.ne, "1.1.31.7.1.255", "code", False, id="reflected !="
+            ),
+        ],
+    )
+    def test_comparing_obis_with_a_string_is_deprecated(
+        self,
+        compare: Callable[[object, object], bool],
+        left: str,
+        right: str,
+        expected: bool,
+    ) -> None:
+        code = Obis.from_string("1.1.31.7.1.255")
+        operands = [code if x == "code" else x for x in (left, right)]
+
+        # operator.eq is C, so a warning aimed one frame too far up lands in pytest.
+        with pytest.warns(DeprecationWarning, match="Obis.from_string") as record:
+            assert compare(*operands) is expected
+
+        assert [w.filename for w in record] == [__file__]  # points at the caller
+
+    @pytest.mark.filterwarnings("error::DeprecationWarning")
     @pytest.mark.parametrize("other", [None, 5, b"1.1.31.7.1.255"])
     def test_an_obis_is_not_equal_to_other_types(self, other: object) -> None:
         code = Obis.from_string("1.1.31.7.1.255")

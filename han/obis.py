@@ -15,6 +15,7 @@ See docs/references.md for the documents referred to.
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 from enum import Enum, auto
 from re import Pattern
@@ -171,11 +172,21 @@ class Obis:
         return obis_code
 
     def __eq__(self, other: object) -> bool:
-        """Return True if both instances represents the same obis code."""
+        """Return True if both represent the same OBIS code.
+
+        Comparing with a str is deprecated: it reads the text as an OBIS code, with a
+        DeprecationWarning, and from 3.0 gives False. Other types are not equal.
+        """
         if isinstance(other, Obis):
             return self._groups == other._groups
         if not isinstance(other, str):
             return NotImplemented
+        warnings.warn(
+            "Comparing an Obis with a str is deprecated and gives False from amshan"
+            " 3.0; compare with Obis.from_string(text) instead.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         try:
             other_obis = Obis.from_string(other)
         except ValueError:

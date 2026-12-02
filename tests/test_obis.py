@@ -24,7 +24,8 @@ class TestObis:
         obis_a = Obis.from_string(obis_code_a)
         obis_b = Obis.from_string(obis_code_b)
 
-        assert obis_a == obis_code_a
+        assert obis_a == Obis.from_string(obis_code_a)
+        assert str(obis_a) == obis_code_a
         assert obis_a != obis_b
 
     def test_all_from_obis_map_in_obis_codes(self) -> None:
