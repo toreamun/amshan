@@ -74,6 +74,9 @@ testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 xfail_strict = true
+# A deprecated name or call used by the package or the tests themselves fails;
+# pytest.warns still catches the warnings that the tests expect.
+filterwarnings = ['error:.*amshan 3\.0:DeprecationWarning']
 
 [tool.coverage.run]
 source = ["han"]
