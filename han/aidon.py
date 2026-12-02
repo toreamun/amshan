@@ -40,7 +40,7 @@ Element: construct.Struct = construct.Struct(
             cosem.CommonDataTypes.octet_string: cosem.DateTime,
         },
         default=construct.Struct(
-            "unscaled_value" / cosem.integer_of_type(construct.this._.content_type),
+            "unscaled_value" / cosem._integer_of_type(construct.this._.content_type),
             "scaler_unit" / cosem.ScalerUnitField,
             "value"
             / construct.Computed(
@@ -80,7 +80,7 @@ def _normalize_parsed_items(
         ):
             # A date-time that is not a point in time is left out; a value that is not a
             # date-time where the meter time should be rejects the message.
-            if (time := cosem.date_time_value(measure.content)) is not None:
+            if (time := cosem._date_time_value(measure.content)) is not None:
                 dictionary[element_name] = time
         elif isinstance(measure.content, str):
             dictionary[element_name] = measure.content

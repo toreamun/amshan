@@ -326,7 +326,7 @@ def test_clock_status_one_below_not_specified_has_flags() -> None:
 )
 def test_date_time_value_rejects_what_is_not_a_date_time(value: object) -> None:
     with pytest.raises(ValueError, match="Not a COSEM date-time"):
-        cosem.date_time_value(value)
+        cosem._date_time_value(value)
 
 
 @pytest.mark.parametrize(
@@ -340,7 +340,7 @@ def test_date_time_value_logs_why_at_debug_level(
     parsed = cosem.DateTime.parse(frames.date_time(clock_status=clock_status))
 
     with caplog.at_level(logging.DEBUG, logger="han.cosem"):
-        cosem.date_time_value(parsed)
+        cosem._date_time_value(parsed)
 
     (record,) = caplog.records
     assert record.levelno == logging.DEBUG
@@ -407,7 +407,7 @@ def test_date_time_value_logs_a_doubtful_time_at_debug_level(
     parsed = cosem.DateTime.parse(frames.date_time(clock_status=0x02))
 
     with caplog.at_level(logging.DEBUG, logger="han.cosem"):
-        time = cosem.date_time_value(parsed)
+        time = cosem._date_time_value(parsed)
 
     assert time == datetime.datetime(2026, 11, 29, 18, 15, 30)
     (record,) = caplog.records

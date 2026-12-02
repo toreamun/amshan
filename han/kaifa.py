@@ -193,7 +193,7 @@ def _normalize_parsed_value_elements(
         notification_body = parsed.information.notification_body
         header_time = parsed.information.DateTime
         if header_time is not None:
-            _add_meter_time(dictionary, cosem.date_time_value(header_time))
+            _add_meter_time(dictionary, cosem._date_time_value(header_time))
     else:
         notification_body = parsed
 
@@ -222,7 +222,7 @@ def _normalize_parsed_value_elements(
         element_name = current_list_names[measure.index]
 
         if element_name == obis_map.FIELD_METER_DATETIME:
-            _add_meter_time(dictionary, cosem.date_time_value(measure.value))
+            _add_meter_time(dictionary, cosem._date_time_value(measure.value))
         else:
             dictionary[element_name] = _value_of(element_name, measure.value)
 
@@ -254,7 +254,7 @@ def _normalize_parsed_obis_elements(
         if element_name == obis_map.FIELD_METER_DATETIME or hasattr(
             measure.value, "datetime"
         ):
-            if (time := cosem.date_time_value(measure.value)) is not None:
+            if (time := cosem._date_time_value(measure.value)) is not None:
                 dictionary[element_name] = time
         else:
             dictionary[element_name] = _value_of(element_name, measure.value)

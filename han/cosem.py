@@ -108,9 +108,9 @@ OctedStringText = construct.FocusedSeq(
 # COSEM date and time (Blue Book Ed. 13, 4.1.6.1): 0xFF in a one-octet part, 0xFFFF in
 # the year and 0x8000 in the deviation (read as a signed long, -0x8000) mean "not
 # specified".
-NOT_SPECIFIED = 0xFF
-YEAR_NOT_SPECIFIED = 0xFFFF
-DEVIATION_NOT_SPECIFIED = -0x8000
+_NOT_SPECIFIED = 0xFF
+_YEAR_NOT_SPECIFIED = 0xFFFF
+_DEVIATION_NOT_SPECIFIED = -0x8000
 # Special values: month 0xFD daylight saving end and 0xFE daylight saving begin; day of
 # month 0xFD the second last and 0xFE the last day of the month.
 _SPECIAL_MONTHS_AND_DAYS = (0xFD, 0xFE)
@@ -141,7 +141,7 @@ def _optional(subcon: Any, not_specified: int) -> Any:
     )
 
 
-OptionalDateTimeByte = _optional(construct.Int8ub, NOT_SPECIFIED)
+OptionalDateTimeByte = _optional(construct.Int8ub, _NOT_SPECIFIED)
 
 
 def _allowed(value: int | None, low: int, high: int, *special: int) -> bool:
@@ -207,7 +207,7 @@ def _to_datetime(ctx: construct.Container) -> datetime.datetime | None:
 # Blue Book Ed. 13, 4.1.6.1 (Date and time formats)
 DateTime = construct.Struct(
     construct.Const(0x0C, construct.Int8ub),  # expect length 12
-    "year" / _optional(construct.Int16ub, YEAR_NOT_SPECIFIED),
+    "year" / _optional(construct.Int16ub, _YEAR_NOT_SPECIFIED),
     "month" / OptionalDateTimeByte,
     "day_of_month" / OptionalDateTimeByte,
     "day_of_week" / OptionalDateTimeByte,
@@ -216,7 +216,7 @@ DateTime = construct.Struct(
     "second" / OptionalDateTimeByte,
     "hundredths_of_second" / OptionalDateTimeByte,
     "deviation"
-    / _optional(construct.Int16sb, DEVIATION_NOT_SPECIFIED)
+    / _optional(construct.Int16sb, _DEVIATION_NOT_SPECIFIED)
     * ("Range -720...+720 in minutes of local time to UTC. 0x8000 = not specified"),
     "clock_status_byte" / construct.Peek(construct.Int8ub),
     # Bit 0 (least significant) is "invalid value" and bit 7 "daylight saving active"
@@ -224,7 +224,7 @@ DateTime = construct.Struct(
     # from bit 7 down to bit 0. 0xFF means "not specified".
     "clock_status"
     / construct.If(
-        construct.this.clock_status_byte != NOT_SPECIFIED,
+        construct.this.clock_status_byte != _NOT_SPECIFIED,
         construct.BitStruct(
             "daylight_saving_active"
             / construct.BitsInteger(1)
@@ -259,7 +259,7 @@ DateTime = construct.Struct(
             ),
         ),
     ),
-    construct.If(construct.this.clock_status_byte == NOT_SPECIFIED, construct.Int8ub),
+    construct.If(construct.this.clock_status_byte == _NOT_SPECIFIED, construct.Int8ub),
     # None when the date-time is not a point in time; see _to_datetime.
     "datetime" / construct.Computed(_to_datetime),
 )
@@ -289,7 +289,7 @@ NullData: construct.Struct = construct.Struct(
 )
 
 
-def date_time_value(value: Any) -> datetime.datetime | None:
+def _date_time_value(value: Any) -> datetime.datetime | None:
     """Return the time of a COSEM date-time value, or None when it is not a point in time.
 
     A doubtful time (clock status bit 1) is returned. It, and a date-time that is not a
@@ -328,7 +328,7 @@ def _why_left_out(value: construct.Container) -> str:
 
 # field types
 
-# The integer types by type code, read by Field and by integer_of_type. enum is not
+# The integer types by type code, read by Field and by _integer_of_type. enum is not
 # among them: it is read only as the unit of a scaler-unit structure.
 _INTEGER_TYPES = {
     CommonDataTypes.integer: Integer,
@@ -342,7 +342,7 @@ _INTEGER_TYPES = {
 }
 
 
-def integer_of_type(type_code: Any) -> Any:
+def _integer_of_type(type_code: Any) -> Any:
     """Return a construct reading an integer of the COSEM type given by type_code; any other type fails."""
     return construct.Switch(type_code, _INTEGER_TYPES, default=construct.Error)
 
