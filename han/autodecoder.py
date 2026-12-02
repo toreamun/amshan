@@ -2,15 +2,34 @@
 
 from __future__ import annotations
 
+import inspect
 import logging
 from collections.abc import Callable
 from datetime import datetime
-from typing import Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 import construct
 
 from han import aidon, cosem, dlde, kaifa, kamstrup
+from han._deprecation import warn_deprecation
 from han.common import MeterMessageBase
+
+_NamedDecoder = tuple[str, Callable[[bytes], dict[str, str | int | float | datetime]]]
+
+
+class _DeprecatedDecoderList:
+    """AutoDecoder.payload_decoder_functions: the decoder list, with a warning."""
+
+    def __get__(
+        self, instance: object, owner: type[AutoDecoder]
+    ) -> list[_NamedDecoder]:
+        warn_deprecation(
+            "AutoDecoder.payload_decoder_functions is deprecated and becomes private"
+            " in amshan 3.0, with no replacement; please open an issue at"
+            " https://github.com/toreamun/amshan/issues if you need it."
+        )
+        return owner._decoder_list()
+
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -28,7 +47,7 @@ class AutoDecoder:
     When exactly one decodes it, that result is used. When more than one does, the result from the decoder of the same family
     as the last unambiguous message is used; if there is no such message yet, or none
     of the accepting decoders is of that family, the first accepting decoder in
-    ``payload_decoder_functions`` is used. This is logged: a warning the first time
+    the decoder list is used. This is logged: a warning the first time
     for each set of decoders and decoder used, then at debug level. The result does
     not depend on which messages came before, except for such ambiguous messages.
     A message no decoder accepts is logged at debug level, with why each rejected it.
@@ -55,12 +74,11 @@ class AutoDecoder:
     warning, this is logged at info level and the count starts over.
     """
 
-    # The family of a decoder (the manufacturer, or the format for P1) is the part of
-    # its name before the first "_", or the whole name. Ambiguous messages are decided
-    # by it, so renaming a decoder changes behaviour.
-    payload_decoder_functions: ClassVar[
-        list[tuple[str, Callable[[bytes], dict[str, str | int | float | datetime]]]]
-    ] = [
+    # The decoders, in the order they are tried. The family of a decoder (the
+    # manufacturer, or the format for P1) is the part of its name before the first
+    # "_", or the whole name. Ambiguous messages are decided by it, so renaming a
+    # decoder changes behaviour.
+    _decoders: ClassVar[list[_NamedDecoder]] = [
         ("Aidon_frame", aidon.decode_frame_content),
         ("Kaifa_frame", kaifa.decode_frame_content),
         ("Kamstrup_frame", kamstrup.decode_frame_content),
@@ -69,6 +87,23 @@ class AutoDecoder:
         ("Kaifa_notification_body", kaifa.decode_notification_body),
         ("Kamstrup_notification_body", kamstrup.decode_notification_body),
     ]
+
+    # Deprecated, and private in 3.0. No replacement: the decoders are a detail. The
+    # type checker sees a plain list, so that setting one is still allowed.
+    if TYPE_CHECKING:
+        payload_decoder_functions: ClassVar[list[_NamedDecoder]]
+    else:
+        payload_decoder_functions = _DeprecatedDecoderList()
+
+    @staticmethod
+    def _decoder_list() -> list[_NamedDecoder]:
+        # A list set on AutoDecoder in place of payload_decoder_functions is still
+        # used until 3.0, as before. Like before, only AutoDecoder's own is read: a
+        # list set by a subclass is not used.
+        replaced = inspect.getattr_static(AutoDecoder, "payload_decoder_functions")
+        if isinstance(replaced, _DeprecatedDecoderList):
+            return AutoDecoder._decoders
+        return cast("list[_NamedDecoder]", replaced)
 
     def __init__(self) -> None:
         """Initialize AutoDecoder."""
@@ -152,7 +187,7 @@ class AutoDecoder:
         # logging): an exception would keep this frame alive through its traceback.
         debug = _LOGGER.isEnabledFor(logging.DEBUG)
         rejected: list[str] = []
-        for name, decoder in AutoDecoder.payload_decoder_functions:
+        for name, decoder in self._decoder_list():
             try:
                 decoded = (
                     dlde.decode_p1_readout(message)

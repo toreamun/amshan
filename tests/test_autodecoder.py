@@ -5,7 +5,7 @@ from __future__ import annotations
 import contextlib
 import gc
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import datetime
 from typing import Any
 
@@ -278,7 +278,7 @@ def test_p1_value_out_of_float_range_is_rejected_without_warning(
 def _accepting_decoders(payload: bytes) -> list[str]:
     """Run each decoder directly. Others may only reject with the expected errors."""
     accepted = []
-    for name, decoder in AutoDecoder.payload_decoder_functions:
+    for name, decoder in AutoDecoder._decoders:
         try:
             decoder(payload)
         except (construct.ConstructError, ValueError):
@@ -344,7 +344,7 @@ def test_unexpected_error_is_logged_as_warning_once_then_debug(
 ) -> None:
     monkeypatch.setattr(
         AutoDecoder,
-        "payload_decoder_functions",
+        "_decoders",
         [("Broken_frame", _raising_decoder(AttributeError("bug")))],
     )
     decoder = AutoDecoder()
@@ -363,7 +363,7 @@ def test_memory_and_recursion_errors_are_not_caught(
 ) -> None:
     monkeypatch.setattr(
         AutoDecoder,
-        "payload_decoder_functions",
+        "_decoders",
         [("Broken_frame", _raising_decoder(exception))],
     )
 
@@ -376,7 +376,7 @@ def test_ambiguous_payload_is_decoded_by_the_family_last_known(
 ) -> None:
     monkeypatch.setattr(
         AutoDecoder,
-        "payload_decoder_functions",
+        "_decoders",
         [
             _fake_decoder("A_frame", {b"both"}),
             _fake_decoder("B_frame", {b"both"}),
@@ -762,7 +762,7 @@ def test_p1_readout_message_is_decoded_with_its_identification() -> None:
 def _use_decoders(
     monkeypatch: pytest.MonkeyPatch, *decoders: tuple[str, Callable[[bytes], Any]]
 ) -> AutoDecoder:
-    monkeypatch.setattr(AutoDecoder, "payload_decoder_functions", list(decoders))
+    monkeypatch.setattr(AutoDecoder, "_decoders", list(decoders))
     return AutoDecoder()
 
 
@@ -918,7 +918,7 @@ def test_rejected_message_leaves_no_more_cyclic_garbage_than_the_decoders() -> N
     payload = b"\x01\x02\x03\x04\x05"
 
     def run_decoders() -> None:
-        for _, decoder in AutoDecoder.payload_decoder_functions:
+        for _, decoder in AutoDecoder._decoders:
             with contextlib.suppress(construct.ConstructError, ValueError):
                 decoder(payload)
 
@@ -1632,3 +1632,45 @@ def test_warning_tells_how_many_in_the_run_were_encrypted(
 
     (warning,) = _warnings(caplog)
     assert f"{encrypted} of them encrypted" in warning
+
+
+@pytest.mark.parametrize(
+    "owner", [AutoDecoder, AutoDecoder()], ids=["class", "instance"]
+)
+def test_payload_decoder_functions_is_deprecated(owner: Any) -> None:
+    with pytest.warns(DeprecationWarning, match="payload_decoder_functions") as record:
+        decoders = owner.payload_decoder_functions
+
+    assert decoders is AutoDecoder._decoders  # changing it still changes decoding
+    assert record[0].filename == __file__  # points at the caller
+
+
+@pytest.fixture
+def restore_payload_decoder_functions() -> Iterator[None]:
+    """Put the deprecated attribute back after a test that sets it as a user would.
+
+    monkeypatch would read the attribute first, and so warn.
+    """
+    descriptor = vars(AutoDecoder)["payload_decoder_functions"]
+    yield
+    setattr(AutoDecoder, "payload_decoder_functions", descriptor)  # noqa: B010
+
+
+@pytest.mark.usefixtures("restore_payload_decoder_functions")
+@pytest.mark.filterwarnings("error::DeprecationWarning")
+def test_a_decoder_list_set_on_the_class_is_still_used() -> None:
+    AutoDecoder.payload_decoder_functions = [_fake_decoder("Only_frame", {b"x"})]
+    decoder = AutoDecoder()
+
+    assert decoder.decode_message_payload(b"x") is not None
+    assert decoder.previous_success_decoder == "Only_frame"
+
+
+@pytest.mark.xfail(
+    strict=True, raises=AssertionError, reason="AutoDecoder reads only its own list"
+)
+def test_a_decoder_list_set_by_a_subclass_is_used() -> None:
+    class OnlyDecoder(AutoDecoder):
+        payload_decoder_functions = [_fake_decoder("Only_frame", {b"x"})]  # noqa: RUF012
+
+    assert OnlyDecoder().decode_message_payload(b"x") is not None
