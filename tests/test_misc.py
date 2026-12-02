@@ -9,7 +9,7 @@ from datetime import datetime
 
 import pytest
 
-from han import dlde, hdlc
+from han import common, dlde, hdlc
 from han.autodecoder import AutoDecoder
 from han.common import DlmsMessage, MeterMessageType
 from han.meter_connection import ConnectionManager
@@ -239,3 +239,18 @@ async def test_cancel_connect_loop_while_connecting() -> None:
     loop_task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await loop_task
+
+
+def test_tmessage_is_deprecated() -> None:
+    with pytest.warns(DeprecationWarning, match=r"han\.common\.TMessage") as record:
+        from han.common import TMessage  # noqa: PLC0415
+
+    assert TMessage is common._TMessage
+    assert record[0].filename == __file__  # points at the caller
+
+
+def test_an_unknown_name_in_common_is_still_an_error() -> None:
+    # The type: ignore is also a test: mypy (strict) reports it as unused if it does
+    # not see that common has no Typo, which a module __getattr__ would hide.
+    with pytest.raises(AttributeError, match="no attribute 'Typo'"):
+        common.Typo  # type: ignore[attr-defined] # noqa: B018

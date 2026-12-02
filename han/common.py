@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from enum import Enum, auto
-from typing import Generic, TypeVar
+from typing import TYPE_CHECKING, Generic, TypeVar
+
+from han._deprecation import renamed_names
 
 
 class MeterMessageType(Enum):
@@ -73,10 +75,10 @@ class DlmsMessage(MeterMessageBase):
         return self._binary
 
 
-TMessage = TypeVar("TMessage", bound=MeterMessageBase)
+_TMessage = TypeVar("_TMessage", bound=MeterMessageBase)
 
 
-class MeterReaderBase(ABC, Generic[TMessage]):  # noqa: UP046 - keep the module-level TypeVar TMessage, which callers may import
+class MeterReaderBase(ABC, Generic[_TMessage]):  # noqa: UP046 - the deprecated TMessage needs a module-level TypeVar until 3.0
     """Abstract base class for meter reader types."""
 
     @property
@@ -85,10 +87,25 @@ class MeterReaderBase(ABC, Generic[TMessage]):  # noqa: UP046 - keep the module-
         """Return True when reader is hunting for start of message."""
 
     @abstractmethod
-    def read(self, data_chunk: bytes) -> list[TMessage]:
+    def read(self, data_chunk: bytes) -> list[_TMessage]:
         """
         Call this function feed reader with chunks of bytes.
 
         :param data_chunk: next bytes to parsed.
         :return: complete messages received
         """
+
+
+# Deprecated: 3.0 declares the type parameter with the class (PEP 695).
+if TYPE_CHECKING:
+    TMessage = TypeVar("TMessage", bound=MeterMessageBase)
+else:
+    __getattr__ = renamed_names(
+        __name__,
+        {
+            "TMessage": (
+                "a TypeVar of your own, or MeterReaderBase[MeterMessageBase]",
+                _TMessage,
+            )
+        },
+    )
