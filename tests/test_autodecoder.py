@@ -1672,3 +1672,13 @@ def test_a_decoder_list_set_by_a_subclass_is_used() -> None:
 
     assert OnlyDecoder().decode_message_payload(b"x") is not None
     assert AutoDecoder().decode_message_payload(b"x") is None  # the base is unchanged
+
+
+def test_reading_the_decoder_list_through_a_subclass_is_deprecated_too() -> None:
+    class PlainDecoder(AutoDecoder):
+        _decoders = [_fake_decoder("Plain_frame", {b"x"})]  # noqa: RUF012
+
+    with pytest.warns(DeprecationWarning, match="payload_decoder_functions"):
+        decoders = PlainDecoder.payload_decoder_functions
+
+    assert decoders is PlainDecoder._decoders
