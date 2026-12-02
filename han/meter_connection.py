@@ -380,10 +380,10 @@ class ConnectionManager:
         self.back_off_connect_error: BackOffStrategy = ExponentialBackOff()
 
         self.connection_lost_back_off_threshold: int = (
-            ConnectionManager.DEFAULT_CONNECTION_LOST_BACK_OFF_THRESHOLD
+            self.DEFAULT_CONNECTION_LOST_BACK_OFF_THRESHOLD
         )
         self.connection_lost_back_off_sleep_sec: int = (
-            ConnectionManager.DEFAULT_CONNECTION_LOST_BACK_OFF_SLEEP_SEC
+            self.DEFAULT_CONNECTION_LOST_BACK_OFF_SLEEP_SEC
         )
         self._connection_lost_last_time: float | None = None
         self._connection_lost_sleep_before_reconnect: bool = False
