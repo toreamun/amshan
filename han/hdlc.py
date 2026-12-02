@@ -104,10 +104,10 @@ from __future__ import annotations
 
 import logging
 import warnings
-from typing import Any, cast
+from typing import cast
 
 from han import fastframecheck
-from han._deprecation import warn_deprecated
+from han._deprecation import UNSET, warn_deprecated
 from han.common import MeterMessageBase, MeterMessageType, MeterReaderBase
 
 _LOGGER = logging.getLogger(__name__)
@@ -417,11 +417,6 @@ class HdlcFrame(MeterMessageBase):
         return None
 
 
-# Default of the HdlcFrameReader flags, to tell a flag not given from one given as
-# False. Typed Any so that the flags keep the type bool.
-_UNSET: Any = object()
-
-
 class HdlcFrameReader(MeterReaderBase[HdlcFrame]):
     """Use this class to read HDLC frames from a stream of bytes."""
 
@@ -435,8 +430,8 @@ class HdlcFrameReader(MeterReaderBase[HdlcFrame]):
     def __init__(
         self,
         *args: bool,
-        use_octet_stuffing: bool = _UNSET,
-        use_abort_sequence: bool = _UNSET,
+        use_octet_stuffing: bool = UNSET,
+        use_abort_sequence: bool = UNSET,
     ) -> None:
         """
         Construct HdlcFrameReader.
@@ -465,14 +460,14 @@ class HdlcFrameReader(MeterReaderBase[HdlcFrame]):
                 msg = f"HdlcFrameReader() takes at most {len(flags)} flags by position"
                 raise TypeError(msg)
             for name, value in zip(flags, args, strict=False):
-                if flags[name] is not _UNSET:
+                if flags[name] is not UNSET:
                     msg = (
                         f"HdlcFrameReader() got {name} both by position and as keyword"
                     )
                     raise TypeError(msg)
                 flags[name] = value
         use_octet_stuffing, use_abort_sequence = (
-            False if value is _UNSET else value for value in flags.values()
+            False if value is UNSET else value for value in flags.values()
         )
 
         if use_abort_sequence and not use_octet_stuffing:

@@ -67,7 +67,7 @@ async def test_tcp_message_connection_with_default_readers(
     queue: asyncio.Queue[Any] = asyncio.Queue()
 
     transport, protocol = await tcp_connection_factory.create_tcp_message_connection(
-        queue, None, None, host, port
+        queue, host=host, port=port
     )
     try:
         assert isinstance(protocol, SmartMeterMessageProtocol)
@@ -78,20 +78,18 @@ async def test_tcp_message_connection_with_default_readers(
         transport.close()
 
 
-@pytest.mark.parametrize("given_loop", [True, False], ids=["given loop", "no loop"])
 async def test_tcp_payload_connection(
-    meter_server: tuple[str, int, list[bytes]], given_loop: bool
+    meter_server: tuple[str, int, list[bytes]],
 ) -> None:
     host, port, to_send = meter_server
     to_send.append(FRAME)
     queue: asyncio.Queue[bytes] = asyncio.Queue()
-    loop = asyncio.get_running_loop() if given_loop else None
 
     (
         transport,
         protocol,
     ) = await tcp_connection_factory.create_tcp_message_payload_connection(
-        queue, loop, None, host, port
+        queue, host=host, port=port
     )
     try:
         assert isinstance(protocol, SmartMeterMessagePayloadProtocol)
@@ -108,7 +106,7 @@ async def test_tcp_connection_refused() -> None:
 
         with pytest.raises(OSError):
             await tcp_connection_factory.create_tcp_message_connection(
-                asyncio.Queue(), None, None, "127.0.0.1", port
+                asyncio.Queue(), host="127.0.0.1", port=port
             )
 
 
@@ -140,7 +138,7 @@ async def test_serial_connection_over_socket_url(
     queue: asyncio.Queue[Any] = asyncio.Queue()
 
     transport, protocol = await factory(
-        queue, None, None, url=f"socket://{host}:{port}", baudrate=2400
+        queue, url=f"socket://{host}:{port}", baudrate=2400
     )
     try:
         assert isinstance(protocol, protocol_type)
@@ -168,13 +166,14 @@ async def test_serial_connection_uses_given_readers(
     readers: list[Any] = [object()]
     loop = asyncio.get_running_loop()
 
-    await serial_connection_factory.create_serial_message_connection(
-        asyncio.Queue(),
-        loop,
-        readers,
-        "/dev/ttyUSB0",
-        baudrate=2400,
-    )
+    with pytest.warns(DeprecationWarning):  # the old form still works until 3.0
+        await serial_connection_factory.create_serial_message_connection(
+            asyncio.Queue(),
+            loop,
+            readers,
+            "/dev/ttyUSB0",
+            baudrate=2400,
+        )
 
     assert captured["loop"] is loop
     assert captured["protocol"]._reader_candidates == readers
@@ -196,11 +195,11 @@ async def test_factory_keeps_valid_frame_ending_with_control_escape(
 
     if transport_kind == "tcp":
         transport, _ = await tcp_connection_factory.create_tcp_message_connection(
-            queue, None, None, host, port
+            queue, host=host, port=port
         )
     else:
         transport, _ = await serial_connection_factory.create_serial_message_connection(
-            queue, None, None, url=f"socket://{host}:{port}", baudrate=2400
+            queue, url=f"socket://{host}:{port}", baudrate=2400
         )
     try:
         first = await _get(queue)
@@ -210,29 +209,118 @@ async def test_factory_keeps_valid_frame_ending_with_control_escape(
         transport.close()
 
 
-@pytest.mark.parametrize(
-    "factory",
-    [
-        tcp_connection_factory.create_tcp_message_connection,
-        tcp_connection_factory.create_tcp_message_payload_connection,
-        serial_connection_factory.create_serial_message_connection,
-        serial_connection_factory.create_serial_message_payload_connection,
-    ],
-)
+FACTORIES = [
+    tcp_connection_factory.create_tcp_message_connection,
+    tcp_connection_factory.create_tcp_message_payload_connection,
+    serial_connection_factory.create_serial_message_connection,
+    serial_connection_factory.create_serial_message_payload_connection,
+]
+
+
+@pytest.mark.parametrize("factory", FACTORIES)
 async def test_factory_default_readers_give_no_warning(
-    monkeypatch: pytest.MonkeyPatch, recwarn: pytest.WarningsRecorder, factory: Any
+    running_loop: RecordingLoop, recwarn: pytest.WarningsRecorder, factory: Any
 ) -> None:
     """The default HDLC reader is made without settings that only warn."""
+    await factory(asyncio.Queue(), host="host")
 
-    class FakeLoop:
-        async def create_connection(self, protocol_factory: Any, *_: Any) -> Any:
-            return "transport", protocol_factory()
+    assert len(running_loop.connections) == 1
+    assert [str(w.message) for w in recwarn] == []
 
-    async def fake_create(_loop: Any, protocol_factory: Any, *_: Any) -> Any:
+
+class RecordingLoop:
+    """Loop that records the connection a TCP factory makes."""
+
+    def __init__(self) -> None:
+        self.connections: list[tuple[Any, ...]] = []
+
+    async def create_connection(
+        self, protocol_factory: Any, *args: Any, **kwargs: Any
+    ) -> Any:
+        self.connections.append((args, kwargs))
         return "transport", protocol_factory()
 
+
+@pytest.fixture
+def running_loop(monkeypatch: pytest.MonkeyPatch) -> RecordingLoop:
+    """Let the factories find a recording loop as the running loop."""
+    loop = RecordingLoop()
+    monkeypatch.setattr("han._deprecation.get_running_loop", lambda: loop)
+
+    async def fake_create(
+        loop: Any, protocol_factory: Any, *args: Any, **kwargs: Any
+    ) -> Any:
+        return await loop.create_connection(protocol_factory, *args, **kwargs)
+
     monkeypatch.setattr("serial_asyncio.create_serial_connection", fake_create)
+    return loop
 
-    await factory(asyncio.Queue(), FakeLoop(), None, "host")
 
-    assert [str(w.message) for w in recwarn] == []
+@pytest.mark.filterwarnings("error::DeprecationWarning")
+@pytest.mark.parametrize("factory", FACTORIES)
+async def test_factory_with_keywords_only_gives_no_warning(
+    running_loop: RecordingLoop, factory: Any
+) -> None:
+    await factory(asyncio.Queue(), readers=None, host="host", port=1)
+
+    assert running_loop.connections == [((), {"host": "host", "port": 1})]
+
+
+@pytest.mark.parametrize("factory", FACTORIES)
+@pytest.mark.parametrize(
+    ("call", "warned", "used", "connection"),
+    [
+        pytest.param(
+            lambda f, q, _: f(q, None, None, host="h"),
+            {"loop"},
+            "running",
+            ((), {"host": "h"}),
+            id="None",
+        ),
+        pytest.param(
+            lambda f, q, lp: f(q, lp, None, host="h"),
+            {"loop"},
+            "given",
+            ((), {"host": "h"}),
+            id="loop",
+        ),
+        pytest.param(
+            lambda f, q, lp: f(q, loop=lp, host="h"),
+            {"loop"},
+            "given",
+            ((), {"host": "h"}),
+            id="loop=",
+        ),
+        pytest.param(
+            lambda f, q, _: f(q, None, None, "h"),
+            {"loop", "by position"},
+            "running",
+            (("h",), {}),
+            id="args",
+        ),
+    ],
+)
+async def test_old_ways_to_call_a_factory_are_deprecated(
+    running_loop: RecordingLoop,
+    factory: Any,
+    call: Any,
+    warned: set[str],
+    used: str,
+    connection: tuple[Any, ...],
+) -> None:
+    given = RecordingLoop()
+
+    with pytest.warns(DeprecationWarning) as record:
+        await call(factory, asyncio.Queue(), given)
+
+    kinds = {
+        "by position" if "by position" in str(w.message) else "loop" for w in record
+    }
+    assert kinds == warned
+    assert all(f"{factory.__name__}()" in str(w.message) for w in record)
+    assert all(w.filename == __file__ for w in record)  # points at the caller
+
+    # The old form still connects as before, with a loop given used.
+    loops = {"given": given, "running": running_loop}
+    assert loops[used].connections == [connection]
+    assert sum(len(lp.connections) for lp in loops.values()) == 1
