@@ -103,7 +103,8 @@ class AutoDecoder:
     @classmethod
     def _decoder_list(cls) -> list[_NamedDecoder]:
         # A list set in place of payload_decoder_functions is still used until 3.0,
-        # also one set by a subclass.
+        # also one set by a subclass; looked up on the class of the decoder, as the
+        # private list is.
         replaced = inspect.getattr_static(cls, "payload_decoder_functions")
         if isinstance(replaced, _DeprecatedDecoderList):
             return cls._decoders
