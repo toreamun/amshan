@@ -104,7 +104,7 @@ from __future__ import annotations
 
 import logging
 import warnings
-from typing import cast
+from typing import Any, cast
 
 from han import fastframecheck
 from han._deprecation import warn_deprecated
@@ -417,6 +417,11 @@ class HdlcFrame(MeterMessageBase):
         return None
 
 
+# Default of the HdlcFrameReader flags, to tell a flag not given from one given as
+# False. Typed Any so that the flags keep the type bool.
+_UNSET: Any = object()
+
+
 class HdlcFrameReader(MeterReaderBase[HdlcFrame]):
     """Use this class to read HDLC frames from a stream of bytes."""
 
@@ -429,8 +434,9 @@ class HdlcFrameReader(MeterReaderBase[HdlcFrame]):
 
     def __init__(
         self,
-        use_octet_stuffing: bool = False,  # noqa: FBT001, FBT002 - callers pass it positionally
-        use_abort_sequence: bool = False,  # noqa: FBT001, FBT002 - callers pass it positionally
+        *args: bool,
+        use_octet_stuffing: bool = _UNSET,
+        use_abort_sequence: bool = _UNSET,
     ) -> None:
         """
         Construct HdlcFrameReader.
@@ -441,7 +447,34 @@ class HdlcFrameReader(MeterReaderBase[HdlcFrame]):
         :param use_abort_sequence: true to silently discard frames aborted with the
             abort sequence (0x7D followed by a flag). Only used together with octet
             stuffing; without octet stuffing it has no effect and a warning is issued.
+
+        Passing them by position is deprecated and goes in 3.0.
         """
+        # Positional flags: read them in the old order, and refuse what Python
+        # refuses for too many arguments or one given twice.
+        flags = {
+            "use_octet_stuffing": use_octet_stuffing,
+            "use_abort_sequence": use_abort_sequence,
+        }
+        if args:
+            warn_deprecated(
+                "Passing the flags of HdlcFrameReader by position",
+                "keywords",
+            )
+            if len(args) > len(flags):
+                msg = f"HdlcFrameReader() takes at most {len(flags)} flags by position"
+                raise TypeError(msg)
+            for name, value in zip(flags, args, strict=False):
+                if flags[name] is not _UNSET:
+                    msg = (
+                        f"HdlcFrameReader() got {name} both by position and as keyword"
+                    )
+                    raise TypeError(msg)
+                flags[name] = value
+        use_octet_stuffing, use_abort_sequence = (
+            False if value is _UNSET else value for value in flags.values()
+        )
+
         if use_abort_sequence and not use_octet_stuffing:
             warnings.warn(
                 "use_abort_sequence has no effect without use_octet_stuffing: "

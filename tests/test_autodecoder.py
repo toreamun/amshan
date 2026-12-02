@@ -1549,7 +1549,7 @@ def test_encrypted_message_keeps_the_state(monkeypatch: pytest.MonkeyPatch) -> N
 
 
 def test_encrypted_hdlc_frame_is_recognised(caplog: pytest.LogCaptureFixture) -> None:
-    (frame,) = HdlcFrameReader(False).read(
+    (frame,) = HdlcFrameReader(use_octet_stuffing=False).read(
         frames.hdlc_frame(frames.LLC + frames.general_glo_ciphering())
     )
 

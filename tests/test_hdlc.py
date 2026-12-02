@@ -35,7 +35,7 @@ class TestHdlcFrameReader:
             FLAG_SEQUENCE + FRAME_WITH_ESCAPE_CHARACTER_IN_INFO + FLAG_SEQUENCE
         )
 
-        frame_reader = hdlc.HdlcFrameReader(False)
+        frame_reader = hdlc.HdlcFrameReader(use_octet_stuffing=False)
         frames = frame_reader.read(data_feed)
 
         assert frames is not None
@@ -53,7 +53,7 @@ class TestHdlcFrameReader:
             FLAG_SEQUENCE + FRAME_WITH_FLAG_SEQUENCE_CHARACTER_IN_INFO + FLAG_SEQUENCE
         )
 
-        frame_reader = hdlc.HdlcFrameReader(False)
+        frame_reader = hdlc.HdlcFrameReader(use_octet_stuffing=False)
         frames = frame_reader.read(data_feed)
 
         assert frames is not None
@@ -76,7 +76,7 @@ class TestHdlcFrameReader:
     )
     def test_start_read_in_frame(self, data_feed: bytes) -> None:
         """Test start reading in middle of frame."""
-        frame_reader = hdlc.HdlcFrameReader(False)
+        frame_reader = hdlc.HdlcFrameReader(use_octet_stuffing=False)
         frames = frame_reader.read(data_feed)
 
         assert frames is not None
@@ -201,7 +201,7 @@ class TestHdlcFrameReader:
             FLAG_SEQUENCE + STUFFED_FRAME_SHORT_INFO + FLAG_SEQUENCE
         )
 
-        frame_reader = hdlc.HdlcFrameReader(True)
+        frame_reader = hdlc.HdlcFrameReader(use_octet_stuffing=True)
         frames = frame_reader.read(data_feed)
 
         assert frames is not None
@@ -1514,3 +1514,52 @@ def test_is_good_ffc_is_deprecated() -> None:
 
     assert good is frame.is_good_fcs
     assert record[0].filename == __file__  # points at the caller
+
+
+@pytest.mark.parametrize(
+    ("args", "octet_stuffing", "abort_sequence"),
+    [((False,), False, False), ((True,), True, False), ((True, True), True, True)],
+)
+def test_flags_by_position_are_deprecated(
+    args: tuple[bool, ...], octet_stuffing: bool, abort_sequence: bool
+) -> None:
+    with pytest.warns(DeprecationWarning, match="keywords") as record:
+        reader = hdlc.HdlcFrameReader(*args)
+
+    assert reader._use_octet_stuffing is octet_stuffing
+    assert reader._use_abort_sequence is abort_sequence
+    assert record[0].filename == __file__  # points at the caller
+
+
+@pytest.mark.filterwarnings("error::DeprecationWarning")
+def test_flags_as_keywords_give_no_deprecation_warning() -> None:
+    reader = hdlc.HdlcFrameReader(use_octet_stuffing=True, use_abort_sequence=True)
+
+    assert reader._use_octet_stuffing
+    assert reader._use_abort_sequence
+
+
+@pytest.mark.filterwarnings("ignore::DeprecationWarning")
+@pytest.mark.parametrize(
+    ("args", "kwargs"),
+    [
+        ((True, True, True), {}),
+        ((True,), {"use_octet_stuffing": False}),
+        ((True, False), {"use_abort_sequence": True}),
+    ],
+)
+def test_flags_given_twice_or_too_many_are_refused(
+    args: tuple[bool, ...], kwargs: dict[str, bool]
+) -> None:
+    with pytest.raises(TypeError, match="HdlcFrameReader"):
+        hdlc.HdlcFrameReader(*args, **kwargs)
+
+
+@pytest.mark.filterwarnings("ignore::DeprecationWarning")
+def test_abort_sequence_without_octet_stuffing_by_position_warns_at_the_caller() -> (
+    None
+):
+    with pytest.warns(UserWarning, match="no effect") as record:
+        hdlc.HdlcFrameReader(False, True)
+
+    assert record[0].filename == __file__
