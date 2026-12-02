@@ -1321,3 +1321,19 @@ async def test_a_transport_that_reports_the_loss_from_close_is_closed_once() -> 
 
     assert transport.closed == 1
     await asyncio.wait_for(protocol.done, 0.1)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="ConnectionManager reads its own constants",
+)
+def test_a_subclass_can_set_the_connection_lost_defaults() -> None:
+    class PatientManager(ConnectionManager):
+        DEFAULT_CONNECTION_LOST_BACK_OFF_THRESHOLD = 60
+        DEFAULT_CONNECTION_LOST_BACK_OFF_SLEEP_SEC = 30
+
+    manager = PatientManager(FakeConnections().factory)
+
+    assert manager.connection_lost_back_off_threshold == 60
+    assert manager.connection_lost_back_off_sleep_sec == 30
