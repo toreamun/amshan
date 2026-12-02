@@ -10,6 +10,10 @@ See docs/references.md for the documents referred to.
 
 from __future__ import annotations
 
+__all__ = [
+    "FastFrameCheckSequence16",
+]
+
 
 def _compute_fcs_16_crc_table() -> list[int]:
     """Generate a FCS-16 table."""

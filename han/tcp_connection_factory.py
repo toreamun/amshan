@@ -23,6 +23,11 @@ from han.meter_connection import (
     SmartMeterMessageProtocol,
 )
 
+__all__ = [
+    "create_tcp_message_connection",
+    "create_tcp_message_payload_connection",
+]
+
 
 async def create_tcp_message_connection(
     queue: Queue[MeterMessageBase],
