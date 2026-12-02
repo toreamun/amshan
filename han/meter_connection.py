@@ -250,7 +250,7 @@ class SmartMeterMessageProtocol(SmartMeterBaseProtocol):
     EventLoop.create_connection() or serial_asyncio.create_serial_connection).
 
     Example:
-        await serial_asyncio.create_serial_connection(loop, lambda: SmartMeterMessageProtocol(queue), [ModeDReader()], url = "/dev/tty01")
+        await serial_asyncio.create_serial_connection(loop, lambda: SmartMeterMessageProtocol(queue, [ModeDReader()]), url="/dev/tty01")
     """
 
     def __init__(
@@ -281,7 +281,7 @@ class SmartMeterMessagePayloadProtocol(SmartMeterBaseProtocol):
     EventLoop.create_connection() or serial_asyncio.create_serial_connection).
 
     Example:
-        await serial_asyncio.create_serial_connection(loop, lambda: SmartMeterMessagePayloadProtocol(queue), [ModeDReader()] url = "/dev/tty01")
+        await serial_asyncio.create_serial_connection(loop, lambda: SmartMeterMessagePayloadProtocol(queue, [ModeDReader()]), url="/dev/tty01")
     """
 
     def __init__(
