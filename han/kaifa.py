@@ -42,7 +42,7 @@ class KaifaBodyType(Enum):
 
 Element: construct.Struct = construct.Struct(
     "_element_type" / construct.Peek(cosem.CommonDataTypes),
-    "obis" / cosem.ObisCodeOctedStringField,
+    "obis" / cosem.ObisCodeOctetStringField,
     "value_type" / construct.Peek(cosem.CommonDataTypes),
     "value" / cosem.Field,
 )

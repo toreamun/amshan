@@ -35,9 +35,11 @@ from __future__ import annotations
 import datetime
 import logging
 from decimal import Decimal
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import construct
+
+from han._deprecation import renamed_names
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -99,7 +101,7 @@ Boolean = construct.Flag
 
 VisibleString = construct.PascalString(construct.Int8ub, "ASCII")
 
-OctedStringText = construct.FocusedSeq(
+OctetStringText = construct.FocusedSeq(
     "value",
     "length" / construct.Int8ub,
     "value" / construct.PaddedString(construct.this.length, "ASCII"),
@@ -270,7 +272,7 @@ DateTime = construct.Struct(
 # never taken as a date-time, as its month octet is never 1 to 12 or 0xFD to 0xFF.
 _DateTimeOrText = construct.Select(
     construct.ExprValidator(DateTime, lambda obj, _ctx: _in_range(obj)),
-    OctedStringText,
+    OctetStringText,
     DateTime,
 )
 
@@ -370,7 +372,7 @@ Field = construct.FocusedSeq(
     "value" / _type_code_to_type(construct.this.content_type),
 )
 
-ObisCodeOctedStringField = construct.FocusedSeq(
+ObisCodeOctetStringField = construct.FocusedSeq(
     "code",
     construct.Const(
         CommonDataTypes.octet_string, CommonDataTypes
@@ -387,12 +389,12 @@ VisibleStringField = construct.FocusedSeq(
     "value" / VisibleString,
 )
 
-OctedStringTextField = construct.FocusedSeq(
+OctetStringTextField = construct.FocusedSeq(
     "value",
     construct.Const(
         CommonDataTypes.octet_string, CommonDataTypes
     ),  # expect octet string (bytes)
-    "value" / OctedStringText,
+    "value" / OctetStringText,
 )
 
 IntegerField = construct.FocusedSeq(
@@ -510,4 +512,26 @@ def get_llc_pdu_struct(notification_body: construct.Struct) -> construct.Struct:
         "ssap" / construct.Int8ub,
         "control" / construct.Int8ub,
         "information" / _get_apdu_struct(notification_body),
+    )
+
+
+# Misspelled names, kept until amshan 3.0.
+if TYPE_CHECKING:
+    OctedStringText = OctetStringText
+    ObisCodeOctedStringField = ObisCodeOctetStringField
+    OctedStringTextField = OctetStringTextField
+else:
+    __getattr__ = renamed_names(
+        __name__,
+        {
+            "OctedStringText": (f"{__name__}.OctetStringText", OctetStringText),
+            "ObisCodeOctedStringField": (
+                f"{__name__}.ObisCodeOctetStringField",
+                ObisCodeOctetStringField,
+            ),
+            "OctedStringTextField": (
+                f"{__name__}.OctetStringTextField",
+                OctetStringTextField,
+            ),
+        },
     )

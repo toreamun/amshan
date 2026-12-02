@@ -30,7 +30,7 @@ Element: construct.Struct = construct.Struct(
         cosem.CommonDataTypes.structure, cosem.CommonDataTypes
     ),  # expect structure
     "length" / construct.Int8ub,
-    "obis" / cosem.ObisCodeOctedStringField,
+    "obis" / cosem.ObisCodeOctetStringField,
     "content_type" / cosem.CommonDataTypes,
     "content"
     / construct.Switch(

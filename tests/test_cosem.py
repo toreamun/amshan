@@ -435,3 +435,23 @@ def test_date_time_value_logs_a_doubtful_time_at_debug_level(
 )
 def test_is_general_glo_ciphering(payload: bytes, expected: bool) -> None:
     assert cosem._is_general_glo_ciphering(payload) is expected
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("OctedStringText", "OctetStringText"),
+        ("ObisCodeOctedStringField", "ObisCodeOctetStringField"),
+        ("OctedStringTextField", "OctetStringTextField"),
+    ],
+)
+def test_misspelled_names_are_deprecated(old: str, new: str) -> None:
+    with pytest.warns(DeprecationWarning, match=rf"han\.cosem\.{old}.*amshan 3\.0"):
+        value = getattr(cosem, old)
+
+    assert value is getattr(cosem, new)
+
+
+def test_an_unknown_name_in_cosem_is_still_an_error() -> None:
+    with pytest.raises(AttributeError, match="no attribute 'Typo'"):
+        cosem.Typo  # type: ignore[attr-defined] # noqa: B018

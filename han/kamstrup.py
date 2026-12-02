@@ -33,7 +33,7 @@ Element: construct.Struct = construct.Struct(
     "obis"
     / construct.If(
         cosem.CommonDataTypes.octet_string == construct.this._element_type,
-        cosem.ObisCodeOctedStringField,
+        cosem.ObisCodeOctetStringField,
     ),
     "value_type" / construct.Peek(cosem.CommonDataTypes),
     "value"
