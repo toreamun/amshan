@@ -144,13 +144,13 @@ class TestObis:
         code = Obis.from_string("1.0.31.7.0.255")
 
         assert (code.a, code.b, code.c, code.d, code.e, code.f) == (1, 0, 31, 7, 0, 255)
-        assert code.as_tupple() == (1, 0, 31, 7, 0, 255)
-        assert code.to_group_cdr_str() == "31.7.0"
-        assert code.filter_group_cde().as_tupple() == (None, None, 31, 7, 0, None)
+        assert code.as_tuple() == (1, 0, 31, 7, 0, 255)
+        assert code.to_group_cde_str() == "31.7.0"
+        assert code.filter_group_cde().as_tuple() == (None, None, 31, 7, 0, None)
 
     def test_reduced_code(self) -> None:
-        assert Obis.from_string("1-0:31.7.0").as_tupple() == (1, 0, 31, 7, 0, None)
-        assert Obis.from_string("31.7").as_tupple() == (None, None, 31, 7, None, None)
+        assert Obis.from_string("1-0:31.7.0").as_tuple() == (1, 0, 31, 7, 0, None)
+        assert Obis.from_string("31.7").as_tuple() == (None, None, 31, 7, None, None)
 
     def test_invalid_code(self) -> None:
         with pytest.raises(ValueError, match="Not a valid obis code"):

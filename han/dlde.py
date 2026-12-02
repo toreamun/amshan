@@ -495,7 +495,7 @@ def _log_line_left_out(item: DataSet, reason: ValueError) -> None:
     if len(item.values) == 1:
         try:
             field = obis_map.obis_name_map.get(
-                Obis.from_string(item.address).to_group_cdr_str()
+                Obis.from_string(item.address).to_group_cde_str()
             )
         except ValueError:
             field = None
@@ -516,8 +516,8 @@ def _decode_item(item: DataSet) -> tuple[str, str | int | float | datetime]:
         raise ValueError(msg)
     (data,) = item.values
     obis = Obis.from_string(item.address)
-    obis_group_cdr = obis.to_group_cdr_str()
-    element_name = obis_map.obis_name_map.get(obis_group_cdr, obis_group_cdr)
+    obis_group_cde = obis.to_group_cde_str()
+    element_name = obis_map.obis_name_map.get(obis_group_cde, obis_group_cde)
     if obis.a == 0 and obis.b:
         # In DSMR, an abstract object with a group B other than 0 (1 to 4) belongs to
         # an M-Bus device, such as a gas meter (DSMR P1 5.0.2, 6.12 and the example in
@@ -534,7 +534,7 @@ def _decode_item(item: DataSet) -> tuple[str, str | int | float | datetime]:
         value = _finite_float(data.value)
     elif factor := _FACTOR_TO_BASE_UNIT.get(unit or ""):
         value = _scaled(data.value, factor)
-    elif obis_group_cdr == "1.0.0":
+    elif obis_group_cde == "1.0.0":
         value = _parse_p1_datetime(data.value)
     else:
         value = data.value
