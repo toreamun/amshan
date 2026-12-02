@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from han.obis import OBIS_CODES, Obis, to_obis_tupple
+from han import obis
+from han.obis import OBIS_CODES, Obis, _to_obis_tuple
 from han.obis_map import (
     FIELD_METER_DATETIME,
     FIELD_METER_ID,
@@ -41,28 +42,28 @@ class TestObis:
         for obis_values in expected:
             expected_obis_codes.extend(obis_values)
 
-        defined = {x.code.to_group_cdr_str() for x in OBIS_CODES}
+        defined = {x.code.to_group_cde_str() for x in OBIS_CODES}
 
         for code in expected_obis_codes:
             assert code in defined
 
 
 class TestToTupple:
-    """Test obis-to-tupple parsing."""
+    """Test obis-to-tuple parsing."""
 
     def test_reduced(self) -> None:
         """Assert that reduced codes parse correctly."""
-        assert to_obis_tupple("3.4") == (None, None, 3, 4, None, None)
-        assert to_obis_tupple("3.4.5") == (None, None, 3, 4, 5, None)
-        assert to_obis_tupple("2:3.4.5") == (None, 2, 3, 4, 5, None)
-        assert to_obis_tupple("1-3.4.5") == (1, None, 3, 4, 5, None)
-        assert to_obis_tupple("3.4*6") == (None, None, 3, 4, None, 6)
-        assert to_obis_tupple("1-2:3.4*6") == (1, 2, 3, 4, None, 6)
-        assert to_obis_tupple("1-2:3.4.5*6") == (1, 2, 3, 4, 5, 6)
+        assert _to_obis_tuple("3.4") == (None, None, 3, 4, None, None)
+        assert _to_obis_tuple("3.4.5") == (None, None, 3, 4, 5, None)
+        assert _to_obis_tuple("2:3.4.5") == (None, 2, 3, 4, 5, None)
+        assert _to_obis_tuple("1-3.4.5") == (1, None, 3, 4, 5, None)
+        assert _to_obis_tuple("3.4*6") == (None, None, 3, 4, None, 6)
+        assert _to_obis_tuple("1-2:3.4*6") == (1, 2, 3, 4, None, 6)
+        assert _to_obis_tuple("1-2:3.4.5*6") == (1, 2, 3, 4, 5, 6)
 
     def test_standard(self) -> None:
         """Assert that standard codes parse correctly."""
-        assert to_obis_tupple("1.2.3.4.5.6") == (1, 2, 3, 4, 5, 6)
+        assert _to_obis_tuple("1.2.3.4.5.6") == (1, 2, 3, 4, 5, 6)
 
 
 @pytest.mark.parametrize(
@@ -92,3 +93,55 @@ def test_obis_str_with_zero_group() -> None:
 )
 def test_obis_str_writes_every_given_group(code: str, expected: str) -> None:
     assert str(Obis.from_string(code)) == expected
+
+
+CODE = Obis.from_string("1-0:31.7.0")
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [("ObisTupple", "ObisTuple"), ("to_obis_tupple", "_to_obis_tuple")],
+)
+def test_misspelled_module_names_are_deprecated(old: str, new: str) -> None:
+    with pytest.warns(
+        DeprecationWarning, match=rf"han\.obis\.{old} .*amshan 3\.0"
+    ) as record:
+        value = getattr(
+            obis, old
+        )  # getattr is C: a warning one frame too far lands in pytest
+
+    assert value is getattr(obis, new)
+    assert [w.filename for w in record] == [__file__]  # points at the caller
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [("as_tupple", "as_tuple"), ("to_group_cdr_str", "to_group_cde_str")],
+)
+def test_misspelled_methods_are_deprecated(old: str, new: str) -> None:
+    old_method = getattr(CODE, old)
+
+    with pytest.warns(DeprecationWarning, match=rf"Obis\.{old}\(\).*{new}") as record:
+        value = old_method()
+
+    assert value == getattr(CODE, new)()
+    assert [w.filename for w in record] == [__file__]  # points at the caller
+
+
+def test_importing_a_misspelled_name_is_deprecated() -> None:
+    with pytest.warns(DeprecationWarning, match=r"han\.obis\.ObisTupple"):
+        from han.obis import ObisTupple  # noqa: PLC0415
+
+    assert ObisTupple == obis.ObisTuple
+
+
+def test_an_unknown_name_in_obis_is_still_an_error() -> None:
+    with pytest.raises(AttributeError, match="no attribute 'Typo'"):
+        obis.Typo  # type: ignore[attr-defined] # noqa: B018
+
+
+@pytest.mark.filterwarnings("error::DeprecationWarning")
+def test_the_new_names_give_no_warning() -> None:
+    assert obis.ObisTuple is not None
+    assert CODE.as_tuple() == (1, 0, 31, 7, 0, None)
+    assert CODE.to_group_cde_str() == "31.7.0"

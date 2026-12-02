@@ -69,11 +69,11 @@ def _normalize_parsed_items(
         obis_map.FIELD_METER_MANUFACTURER: "Aidon"
     }
     for measure in list_items:
-        obis_group_cdr = Obis.from_string(measure.obis).to_group_cdr_str()
-        if obis_group_cdr in obis_map.obis_name_map:
-            element_name = obis_map.obis_name_map[obis_group_cdr]
+        obis_group_cde = Obis.from_string(measure.obis).to_group_cde_str()
+        if obis_group_cde in obis_map.obis_name_map:
+            element_name = obis_map.obis_name_map[obis_group_cde]
         else:
-            element_name = obis_group_cdr
+            element_name = obis_group_cde
 
         if element_name == obis_map.FIELD_METER_DATETIME or hasattr(
             measure.content, "datetime"

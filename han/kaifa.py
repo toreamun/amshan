@@ -245,11 +245,11 @@ def _normalize_parsed_obis_elements(
         raise ValueError(msg)
 
     for measure in (x for x in list_items if x.value is not None):
-        obis_group_cdr = Obis.from_string(measure.obis).to_group_cdr_str()
-        if obis_group_cdr in obis_map.obis_name_map:
-            element_name = obis_map.obis_name_map[obis_group_cdr]
+        obis_group_cde = Obis.from_string(measure.obis).to_group_cde_str()
+        if obis_group_cde in obis_map.obis_name_map:
+            element_name = obis_map.obis_name_map[obis_group_cde]
         else:
-            element_name = obis_group_cdr
+            element_name = obis_group_cde
 
         if element_name == obis_map.FIELD_METER_DATETIME or hasattr(
             measure.value, "datetime"

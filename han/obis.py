@@ -15,11 +15,13 @@ See docs/references.md for the documents referred to.
 
 from __future__ import annotations
 
-import warnings
 from dataclasses import dataclass
 from enum import Enum, auto
 from re import Pattern
 from re import compile as compile_regex
+from typing import TYPE_CHECKING
+
+from han._deprecation import renamed_names, warn_deprecated, warn_deprecation
 
 REDUCED_OBIS_PATTERN = r"((?P<AR>\d{0,3}){1}-)?((?P<BR>\d{0,3}){1}:)?((?P<CR>\d{0,3})\.)(?P<DR>\d{0,3})?(\.(?P<ER>\d{0,3}))?(\*(?P<FR>\d{0,3}))?"
 STANDARD_OBIS_PATTERN = r"(?P<AS>\d{0,3})\.(?P<BS>\d{0,3})\.(?P<CS>\d{0,3})\.(?P<DS>\d{0,3})\.(?P<ES>\d{0,3})\.(?P<FS>\d{0,3})?"
@@ -30,14 +32,14 @@ OBIS_PATTERN_BOTH = (
 # Compiled obis regex
 _obis_pattern: Pattern[str] = compile_regex(OBIS_PATTERN_BOTH)
 
-ObisTupple = tuple[int | None, int | None, int, int, int | None, int | None]
-"""6 part tupple value of all elements in order A, B, C, D, E, and F."""
+ObisTuple = tuple[int | None, int | None, int, int, int | None, int | None]
+"""6 part tuple value of all elements in order A, B, C, D, E, and F."""
 
 
-def to_obis_tupple(
+def _to_obis_tuple(
     obis_code: str,
-) -> ObisTupple:
-    """Create a 6 part tupple from obis-code string."""
+) -> ObisTuple:
+    """Create a 6 part tuple from obis-code string."""
     match = _obis_pattern.match(obis_code)
     if match:
         if match.group("REDUCED"):
@@ -77,10 +79,10 @@ class Obis:
 
     def __init__(
         self,
-        obis_tupple: ObisTupple,
+        obis_tupple: ObisTuple,
     ) -> None:
         """Init Obis."""
-        self._groups: ObisTupple = obis_tupple
+        self._groups: ObisTuple = obis_tupple
 
     @property
     def a(self) -> int | None:
@@ -152,9 +154,14 @@ class Obis:
         """
         return self._groups[5]
 
-    def as_tupple(self) -> ObisTupple:
-        """Obis as ObisTupple."""
+    def as_tuple(self) -> ObisTuple:
+        """Obis as ObisTuple."""
         return self._groups
+
+    def as_tupple(self) -> ObisTuple:
+        """Obis as ObisTuple. Deprecated: use as_tuple()."""
+        warn_deprecated("Obis.as_tupple()", "Obis.as_tuple()")
+        return self.as_tuple()
 
     def to_reduced_str(self) -> str:
         """Return the OBIS code in reduced form, with every group that is given (also 0)."""
@@ -181,11 +188,9 @@ class Obis:
             return self._groups == other._groups
         if not isinstance(other, str):
             return NotImplemented
-        warnings.warn(
+        warn_deprecation(
             "Comparing an Obis with a str is deprecated and gives False from amshan"
-            " 3.0; compare with Obis.from_string(text) instead.",
-            DeprecationWarning,
-            stacklevel=2,
+            " 3.0; compare with Obis.from_string(text) instead."
         )
         try:
             other_obis = Obis.from_string(other)
@@ -211,7 +216,7 @@ class Obis:
     @classmethod
     def from_string(cls, obis_code: str) -> Obis:
         """Create from obis-code string."""
-        return Obis(to_obis_tupple(obis_code))
+        return Obis(_to_obis_tuple(obis_code))
 
     def filter_group_cde(self) -> Obis:
         """Keep only groups C, D and E."""
@@ -219,9 +224,14 @@ class Obis:
             (None, None, self._groups[2], self._groups[3], self._groups[4], None)
         )
 
-    def to_group_cdr_str(self) -> str:
+    def to_group_cde_str(self) -> str:
         """To OBIS C.D.E string."""
         return f"{self._groups[2]}.{self._groups[3]}.{self._groups[4]}"
+
+    def to_group_cdr_str(self) -> str:
+        """To OBIS C.D.E string. Deprecated: use to_group_cde_str()."""
+        warn_deprecated("Obis.to_group_cdr_str()", "Obis.to_group_cde_str()")
+        return self.to_group_cde_str()
 
 
 class RegisterCategory(Enum):
@@ -528,3 +538,20 @@ OBIS_CODES = [
         3,
     ),
 ]
+
+
+# Misspelled names, kept until amshan 3.0.
+if TYPE_CHECKING:
+    ObisTupple = ObisTuple
+    to_obis_tupple = _to_obis_tuple
+else:
+    __getattr__ = renamed_names(
+        __name__,
+        {
+            "ObisTupple": (f"{__name__}.ObisTuple", ObisTuple),
+            "to_obis_tupple": (
+                f"{__name__}.Obis.from_string(code).as_tuple()",
+                _to_obis_tuple,
+            ),
+        },
+    )

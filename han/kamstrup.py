@@ -130,8 +130,8 @@ def _normalize_parsed_items(
         # The list version is the only element without OBIS code. An OBIS code with
         # no field name is keyed by its groups C.D.E, as in the Aidon and Kaifa decoders.
         if measure.obis:
-            obis_group_cdr = Obis.from_string(measure.obis).to_group_cdr_str()
-            element_name = obis_map.obis_name_map.get(obis_group_cdr, obis_group_cdr)
+            obis_group_cde = Obis.from_string(measure.obis).to_group_cde_str()
+            element_name = obis_map.obis_name_map.get(obis_group_cde, obis_group_cde)
         else:
             element_name = obis_map.FIELD_OBIS_LIST_VER_ID
 
