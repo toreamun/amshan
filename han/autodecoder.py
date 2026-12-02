@@ -14,6 +14,11 @@ from han import aidon, cosem, dlde, kaifa, kamstrup
 from han._deprecation import warn_deprecation
 from han.common import MeterMessageBase
 
+__all__ = [
+    "AutoDecoder",
+]
+
+
 _NamedDecoder = tuple[str, Callable[[bytes], dict[str, str | int | float | datetime]]]
 
 

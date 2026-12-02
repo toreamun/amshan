@@ -110,6 +110,13 @@ from han import fastframecheck
 from han._deprecation import UNSET, warn_deprecated
 from han.common import MeterMessageBase, MeterMessageType, MeterReaderBase
 
+__all__ = [
+    "HdlcFrame",
+    "HdlcFrameHeader",
+    "HdlcFrameReader",
+]
+
+
 _LOGGER = logging.getLogger(__name__)
 
 # The frame format field is the first two octets after the opening flag.
