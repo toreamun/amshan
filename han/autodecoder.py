@@ -100,14 +100,13 @@ class AutoDecoder:
     else:
         payload_decoder_functions = _DeprecatedDecoderList()
 
-    @staticmethod
-    def _decoder_list() -> list[_NamedDecoder]:
-        # A list set on AutoDecoder in place of payload_decoder_functions is still
-        # used until 3.0, as before. Like before, only AutoDecoder's own is read: a
-        # list set by a subclass is not used.
-        replaced = inspect.getattr_static(AutoDecoder, "payload_decoder_functions")
+    @classmethod
+    def _decoder_list(cls) -> list[_NamedDecoder]:
+        # A list set in place of payload_decoder_functions is still used until 3.0,
+        # also one set by a subclass.
+        replaced = inspect.getattr_static(cls, "payload_decoder_functions")
         if isinstance(replaced, _DeprecatedDecoderList):
-            return AutoDecoder._decoders
+            return cls._decoders
         return cast("list[_NamedDecoder]", replaced)
 
     def __init__(self) -> None:

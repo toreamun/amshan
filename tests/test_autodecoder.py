@@ -1666,11 +1666,9 @@ def test_a_decoder_list_set_on_the_class_is_still_used() -> None:
     assert decoder.previous_success_decoder == "Only_frame"
 
 
-@pytest.mark.xfail(
-    strict=True, raises=AssertionError, reason="AutoDecoder reads only its own list"
-)
 def test_a_decoder_list_set_by_a_subclass_is_used() -> None:
     class OnlyDecoder(AutoDecoder):
         payload_decoder_functions = [_fake_decoder("Only_frame", {b"x"})]  # noqa: RUF012
 
     assert OnlyDecoder().decode_message_payload(b"x") is not None
+    assert AutoDecoder().decode_message_payload(b"x") is None  # the base is unchanged
