@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import logging
 import typing
 import warnings
@@ -357,6 +358,41 @@ class TestConnectionManager:
     def test_factory_must_be_coroutine_function(self) -> None:
         with pytest.raises(ValueError, match="awaitable"):
             ConnectionManager(lambda: None)  # type: ignore[arg-type,return-value]
+
+    @pytest.mark.xfail(
+        strict=True, raises=AssertionError, reason="the message names neither"
+    )
+    def test_a_function_that_returns_a_coroutine_is_told_what_is_needed(self) -> None:
+        connections = FakeConnections()
+
+        # A lambda that returns the coroutine is an easy mistake: the result can be
+        # awaited, but the factory itself is not a coroutine function.
+        with pytest.raises(ValueError) as error:
+            ConnectionManager(lambda: connections.factory())  # noqa: PLW0108 - the lambda is tested
+
+        assert "coroutine function" in str(error.value)
+        assert "functools.partial" in str(error.value)
+
+    @pytest.mark.xfail(
+        strict=True, raises=AssertionError, reason="the message names neither"
+    )
+    def test_a_callable_object_is_told_what_is_needed(self) -> None:
+        class Factory:
+            async def __call__(self) -> Any:
+                return None
+
+        # inspect.iscoroutinefunction is False for an object with an async __call__.
+        with pytest.raises(ValueError) as error:
+            ConnectionManager(Factory())
+
+        assert "callable object" in str(error.value)
+        assert "inspect.iscoroutinefunction" in str(error.value)
+
+    def test_a_partial_of_a_coroutine_function_is_accepted(self) -> None:
+        connections = FakeConnections()
+
+        ConnectionManager(functools.partial(connections.factory))
+        ConnectionManager(functools.partial(type(connections).factory, connections))
 
     async def test_close_stops_loop_and_closes_transport(
         self, sleeps: list[float]
