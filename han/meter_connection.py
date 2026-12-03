@@ -351,10 +351,14 @@ class ConnectionManager:
         """
         Initialize class.
 
-        :param connection_factory: A factory function that returns a Transport and SmartMeterProtocol tuple.
+        :param connection_factory: A coroutine function that returns a Transport and SmartMeterProtocol tuple.
         """
         if not inspect.iscoroutinefunction(connection_factory):
-            raise ValueError("Factory must be awaitable.")
+            raise ValueError(
+                "The connection factory must be a coroutine function, as checked by "
+                "inspect.iscoroutinefunction, such as an async def function or a functools.partial "
+                "of one. A function or callable object that returns an awaitable is not enough."
+            )
 
         self._connection_factory: AsyncConnectionFactory = connection_factory
         self._connection: MeterTransportProtocol | None = None

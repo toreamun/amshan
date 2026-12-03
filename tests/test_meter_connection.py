@@ -359,9 +359,6 @@ class TestConnectionManager:
         with pytest.raises(ValueError, match="awaitable"):
             ConnectionManager(lambda: None)  # type: ignore[arg-type,return-value]
 
-    @pytest.mark.xfail(
-        strict=True, raises=AssertionError, reason="the message names neither"
-    )
     def test_a_function_that_returns_a_coroutine_is_told_what_is_needed(self) -> None:
         connections = FakeConnections()
 
@@ -373,9 +370,6 @@ class TestConnectionManager:
         assert "coroutine function" in str(error.value)
         assert "functools.partial" in str(error.value)
 
-    @pytest.mark.xfail(
-        strict=True, raises=AssertionError, reason="the message names neither"
-    )
     def test_a_callable_object_is_told_what_is_needed(self) -> None:
         class Factory:
             async def __call__(self) -> Any:
