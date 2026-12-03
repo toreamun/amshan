@@ -69,7 +69,7 @@ class ExponentialBackOff(BackOffStrategy):
     def __init__(self) -> None:
         """Initialize ExponentialBackOff."""
         self._delay: int = 0
-        self.max_delay: int = super().DEFAULT_MAX_DELAY_SEC
+        self.max_delay: int = self.DEFAULT_MAX_DELAY_SEC
 
     def failure(self) -> None:
         """Call this after a failure."""
