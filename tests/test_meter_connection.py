@@ -1332,3 +1332,18 @@ def test_a_subclass_can_set_the_connection_lost_defaults() -> None:
 
     assert manager.connection_lost_back_off_threshold == 60
     assert manager.connection_lost_back_off_sleep_sec == 30
+
+
+@pytest.mark.xfail(
+    strict=True, raises=AssertionError, reason="the default is read from the base class"
+)
+def test_a_subclass_can_set_the_maximum_delay_of_exponential_back_off() -> None:
+    class SlowBackOff(ExponentialBackOff):
+        DEFAULT_MAX_DELAY_SEC = 300
+
+    back_off = SlowBackOff()
+    assert back_off.max_delay == 300
+
+    for _ in range(10):
+        back_off.failure()
+    assert back_off.current_delay_sec == 300
