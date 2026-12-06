@@ -47,7 +47,7 @@ Issues = "https://github.com/toreamun/amshan/issues"
 
 [dependency-groups]
 dev = [
-    "hypothesis==6.170.15",
+    "hypothesis==6.170.27",
     "mypy==2.4.1",
     "packaging==26.4",
     "paho-mqtt==2.2.0",
@@ -56,8 +56,8 @@ dev = [
     "pytest-asyncio==1.5.0",
     "pytest-cov==7.1.0",
     "ruff==0.17.6",
-    "syrupy==7.0.1",
-    "types-pyserial==3.5.0.20261104",
+    "syrupy==7.0.3",
+    "types-pyserial==3.5.0.20261122",
 ]
 
 [tool.setuptools]
