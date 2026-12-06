@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import socket
+import tomllib
 from collections.abc import AsyncIterator
+from pathlib import Path
 from typing import Any
 
 import pytest
+from packaging.requirements import Requirement
 
 from han import serial_connection_factory, tcp_connection_factory
 from han.meter_connection import (
@@ -324,3 +327,28 @@ async def test_old_ways_to_call_a_factory_are_deprecated(
     loops = {"given": given, "running": running_loop}
     assert loops[used].connections == [connection]
     assert sum(len(lp.connections) for lp in loops.values()) == 1
+
+
+@pytest.mark.xfail(
+    strict=True, raises=AssertionError, reason="the serial extra has no upper bound"
+)
+def test_serial_extra_stays_below_pyserial_asyncio_1() -> None:
+    """The serial extra does not allow pyserial-asyncio 1.0.
+
+    The serial factories pass the event loop to
+    serial_asyncio.create_serial_connection() by position. pyserial-asyncio 1.0
+    removes that parameter, so every serial connection would fail with
+    TypeError.
+    """
+    pyproject = tomllib.loads(
+        (Path(__file__).parents[1] / "pyproject.toml").read_text(encoding="utf-8")
+    )
+    [requirement] = [
+        Requirement(text)
+        for text in pyproject["project"]["optional-dependencies"]["serial"]
+    ]
+
+    assert requirement.name == "pyserial-asyncio"
+    assert requirement.specifier.contains("0.6")
+    for version in ("1.0.0rc1", "1.0.0", "1.1"):
+        assert not requirement.specifier.contains(version, prereleases=True), version
