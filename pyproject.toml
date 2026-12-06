@@ -39,7 +39,7 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-serial = ["pyserial-asyncio>=0.4"]
+serial = ["pyserial-asyncio>=0.4,<1"]
 
 [project.urls]
 Homepage = "https://github.com/toreamun/amshan"

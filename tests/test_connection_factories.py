@@ -329,9 +329,6 @@ async def test_old_ways_to_call_a_factory_are_deprecated(
     assert sum(len(lp.connections) for lp in loops.values()) == 1
 
 
-@pytest.mark.xfail(
-    strict=True, raises=AssertionError, reason="the serial extra has no upper bound"
-)
 def test_serial_extra_stays_below_pyserial_asyncio_1() -> None:
     """The serial extra does not allow pyserial-asyncio 1.0.
 
