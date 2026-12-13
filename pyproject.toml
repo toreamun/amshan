@@ -40,23 +40,30 @@ classifiers = [
 
 [project.optional-dependencies]
 serial = ["pyserial-asyncio>=0.4,<1"]
+serialx = ["serialx>=1.15.1,<2"]
 
 [project.urls]
 Homepage = "https://github.com/toreamun/amshan"
 Issues = "https://github.com/toreamun/amshan/issues"
 
 [dependency-groups]
-dev = [
+# What the tests need, without a serial package: CI installs an extra with it, to run
+# the tests with only that serial package.
+test = [
     "hypothesis==6.170.27",
-    "mypy==2.4.1",
     "packaging==26.4",
-    "paho-mqtt==2.2.0",
-    "pyserial-asyncio==0.6",
     "pytest==9.2.0",
     "pytest-asyncio==1.5.0",
     "pytest-cov==7.1.0",
-    "ruff==0.17.6",
     "syrupy==7.0.3",
+]
+dev = [
+    { include-group = "test" },
+    "mypy==2.4.1",
+    "paho-mqtt==2.2.0",
+    "pyserial-asyncio==0.6",
+    "ruff==0.17.6",
+    "serialx==1.15.1",
     "types-pyserial==3.5.0.20261122",
 ]
 
@@ -117,5 +124,7 @@ strict = true
 
 [[tool.mypy.overrides]]
 # construct and pyserial-asyncio ship no type information (no py.typed or stubs).
-module = ["construct", "serial_asyncio"]
+# serialx does, but like pyserial-asyncio it is optional: han imports whichever is
+# installed, so mypy must accept that either is missing.
+module = ["construct", "serial_asyncio", "serialx"]
 ignore_missing_imports = true

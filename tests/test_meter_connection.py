@@ -51,9 +51,14 @@ class FakeTransport:
 
 
 class FakeSerialTransport(FakeTransport):
-    """Transport with a serial attribute, like serial_asyncio.SerialTransport."""
+    """Transport with a serial attribute, like the transports of the serial packages."""
 
-    serial = "Serial<port='/dev/ttyUSB0'>"
+    serial: Any = "Serial<port='/dev/ttyUSB0'>"
+
+    def __init__(self, **serial_attributes: Any) -> None:
+        super().__init__()
+        if serial_attributes:
+            self.serial = type("Serial", (), serial_attributes)()
 
 
 def hdlc_readers() -> list[Any]:
@@ -180,7 +185,62 @@ class TestSmartMeterMessageProtocol:
         ("transport", "expected"),
         [
             (FakeTransport(("10.0.0.1", 3001)), "host 10.0.0.1 and port 3001"),
-            (FakeSerialTransport(), "Serial<port='/dev/ttyUSB0'>"),
+            (FakeSerialTransport(), "connected to Serial<port='/dev/ttyUSB0'>"),
+            pytest.param(
+                FakeSerialTransport(path="/dev/ttyUSB0", baudrate=2400),
+                "connected to serial port /dev/ttyUSB0 at 2400 baud",
+                id="serialx",
+            ),
+            pytest.param(
+                FakeSerialTransport(port="/dev/ttyUSB0", baudrate=2400),
+                "connected to serial port /dev/ttyUSB0 at 2400 baud",
+                id="pyserial",
+            ),
+            pytest.param(
+                FakeSerialTransport(port="socket://host:1", baudrate=None),
+                "connected to serial port socket://host:1\n",
+                id="no-baudrate",
+            ),
+            pytest.param(
+                FakeSerialTransport(
+                    port="/dev/ttyUSB0",
+                    baudrate=2400,
+                    bytesize=8,
+                    parity="E",
+                    stopbits=1,
+                ),
+                "connected to serial port /dev/ttyUSB0 at 2400 baud 8E1\n",
+                id="frame-format",
+            ),
+            pytest.param(
+                FakeSerialTransport(
+                    port="/dev/ttyUSB0",
+                    baudrate=2400,
+                    bytesize=7,
+                    parity="N",
+                    stopbits=1.5,
+                ),
+                "connected to serial port /dev/ttyUSB0 at 2400 baud 7N1.5\n",
+                id="one-and-a-half-stop-bits",
+            ),
+            pytest.param(
+                FakeSerialTransport(
+                    port="/dev/ttyUSB0", baudrate=2400, bytesize=8, parity="E"
+                ),
+                "connected to serial port /dev/ttyUSB0 at 2400 baud\n",
+                id="frame-format-not-complete",
+            ),
+            pytest.param(
+                FakeSerialTransport(
+                    port="/dev/ttyUSB0",
+                    baudrate=2400,
+                    bytesize=8,
+                    parity="E",
+                    stopbits="?",
+                ),
+                "connected to serial port /dev/ttyUSB0 at 2400 baud\n",
+                id="stop-bits-not-a-number",
+            ),
             (FakeTransport(None), "FakeTransport"),
         ],
     )
@@ -193,6 +253,107 @@ class TestSmartMeterMessageProtocol:
             protocol.connection_made(transport)  # type: ignore[arg-type]
 
         assert expected in caplog.text
+
+    @pytest.mark.parametrize(
+        ("module", "settings", "expected"),
+        [
+            pytest.param(
+                "serialx",
+                {"baudrate": 2400, "parity": "E"},
+                "serial port /dev/ttyUSB0 at 2400 baud 8E1",
+                id="serialx",
+            ),
+            pytest.param(
+                "serialx",
+                {"baudrate": 115200, "byte_size": 7, "parity": None, "stopbits": 2},
+                "serial port /dev/ttyUSB0 at 115200 baud 7N2",
+                id="serialx-7N2",
+            ),
+            pytest.param(
+                "serial",
+                {"baudrate": 2400, "parity": "E", "do_not_open": True},
+                "serial port /dev/ttyUSB0 at 2400 baud 8E1",
+                id="pyserial",
+            ),
+            pytest.param(
+                "serial",
+                {"baudrate": 115200, "bytesize": 7, "stopbits": 2, "do_not_open": True},
+                "serial port /dev/ttyUSB0 at 115200 baud 7N2",
+                id="pyserial-7N2",
+            ),
+        ],
+    )
+    async def test_serial_port_of_the_serial_package_is_logged_with_its_frame_format(
+        self,
+        module: str,
+        settings: dict[str, Any],
+        expected: str,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """The port object is that of the serial package itself, which is not opened."""
+        package = pytest.importorskip(module)
+        transport = FakeSerialTransport()
+        transport.serial = package.serial_for_url("/dev/ttyUSB0", **settings)
+        protocol = SmartMeterMessageProtocol(asyncio.Queue(), hdlc_readers())
+
+        with caplog.at_level(logging.INFO):
+            protocol.connection_made(transport)  # type: ignore[arg-type]
+
+        assert [record.getMessage() for record in caplog.records] == [
+            f"SmartMeterMessageProtocol[{protocol.instance_id}]: "
+            f"Smart meter connected to {expected}"
+        ]
+
+    async def test_secrets_in_the_url_of_serialx_are_not_logged(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """serialx takes secrets as parameters of the URL, and the URL is logged."""
+        serialx = pytest.importorskip("serialx")
+        transport = FakeSerialTransport()
+        transport.serial = serialx.serial_for_url(
+            "socket://user:pass-word@192.0.2.1:2001"
+            "?password=pass-word&key=pass-word&noise_psk=pass-word&other=1",
+            baudrate=2400,
+            parity="E",
+        )
+        transport.fail_on_close = True
+        protocol = SmartMeterMessageProtocol(asyncio.Queue(), hdlc_readers())
+        name = f"SmartMeterMessageProtocol[{protocol.instance_id}]"
+        port = (
+            "serial port socket://REDACTED@192.0.2.1:2001"
+            "?password=REDACTED&key=REDACTED&noise_psk=REDACTED&other=1 at 2400 baud 8E1"
+        )
+
+        with caplog.at_level(logging.DEBUG):
+            protocol.connection_made(transport)  # type: ignore[arg-type]
+            protocol.connection_lost(ConnectionResetError("reset"))
+
+        assert [record.getMessage() for record in caplog.records] == [
+            f"{name}: Smart meter connected to {port}",
+            f"{name}: Connection to {port} lost: reset",
+            f"{name}: Error when closing transport {port} for lost connection: "
+            "close failed",
+        ]
+        assert "pass-word" not in caplog.text
+        assert "user" not in "".join(record.getMessage() for record in caplog.records)
+
+    async def test_url_of_pyserial_is_logged_as_it_is(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Only the URLs of serialx are known to carry secrets."""
+        serial = pytest.importorskip("serial")
+        url = "socket://192.0.2.1:2001?logging=debug"
+        transport = FakeSerialTransport()
+        transport.serial = serial.serial_for_url(url, baudrate=2400, do_not_open=True)
+        protocol = SmartMeterMessageProtocol(asyncio.Queue(), hdlc_readers())
+
+        with caplog.at_level(logging.INFO):
+            protocol.connection_made(transport)  # type: ignore[arg-type]
+
+        assert [record.getMessage() for record in caplog.records] == [
+            f"SmartMeterMessageProtocol[{protocol.instance_id}]: "
+            f"Smart meter connected to serial port {url} at 2400 baud 8N1"
+        ]
 
     async def test_eof_closes_transport(self) -> None:
         protocol = SmartMeterMessageProtocol(asyncio.Queue(), hdlc_readers())
@@ -1034,6 +1195,24 @@ async def test_cancelled_error_raised_by_the_factory_is_a_failed_attempt(
     assert calls == 2
     assert sleeps == [1], "the back-off after a failed attempt"
     assert "cancelled by the factory" in caplog.text
+
+
+async def test_failed_connect_attempt_is_logged_with_the_type_of_the_error(
+    sleeps: list[float], caplog: pytest.LogCaptureFixture
+) -> None:
+    """The text of an error does not always say what kind of error it is."""
+    connections = FakeConnections(failures=1)
+
+    manager = meter_connection.ConnectionManager(connections.factory)
+    loop_task = asyncio.create_task(manager.connect_loop())
+    await connections.wait_connected()
+    manager.close()
+    await ended(loop_task)
+
+    assert sleeps == [1]
+    assert [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING] == [
+        "Error connecting: ConnectionRefusedError: refused"
+    ]
 
 
 class AbortableTransport(SlowClosingTransport):
