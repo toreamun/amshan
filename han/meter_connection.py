@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import inspect
 import logging
+import re
 from abc import ABCMeta, abstractmethod
 from asyncio import (
     BaseTransport,
@@ -87,6 +88,59 @@ class ExponentialBackOff(BackOffStrategy):
         return self._delay if self._delay < self.max_delay else self.max_delay
 
 
+# The user part of the authority of a URL: user:password@ in scheme://user:password@host.
+_URL_USER = re.compile(r"^([a-z][a-z0-9+.-]*://)[^/?#]*@", re.IGNORECASE)
+
+
+def _is_from_serialx(serial: object) -> bool:
+    """Return whether the class of the serial port object, or a base of it, is of serialx."""
+    return any(
+        cls.__module__.partition(".")[0] == "serialx" for cls in type(serial).__mro__
+    )
+
+
+def _frame_format(serial: object) -> str:
+    """Return data bits, parity and stop bits in the short form, like 8E1, or "".
+
+    It is "" unless the serial port object has all three. Those of serialx are enums,
+    and those of pyserial plain values.
+    """
+    bytesize = getattr(serial, "bytesize", None)
+    parity = getattr(serial, "parity", None)
+    stopbits = getattr(serial, "stopbits", None)
+    if not bytesize or not parity or not isinstance(stopbits, (int, float)):
+        return ""
+    return f"{bytesize}{getattr(parity, 'value', parity)}{float(stopbits):g}"
+
+
+def _serial_info(serial: object) -> str:
+    """Return the port of the serial port object, with what is known of its settings.
+
+    The settings are the baudrate and the frame format: "serial port /dev/ttyUSB0 at
+    2400 baud 8E1". The object of serialx has path, and that of pyserial has port. The
+    text of the object itself is used when it has neither; that of serialx is only its
+    type and address.
+
+    serialx takes secrets, like password, as parameters of the URL. For its objects
+    their values and the user part of the URL are replaced by REDACTED. The port of
+    pyserial is returned as it is.
+    """
+    port = getattr(serial, "path", None) or getattr(serial, "port", None)
+    if not port:
+        return str(serial)
+    if _is_from_serialx(serial):
+        # The class is of serialx, so serialx is imported and this import cannot fail.
+        from serialx import redact_uri  # noqa: PLC0415
+
+        port = _URL_USER.sub(r"\1REDACTED@", redact_uri(str(port)))
+    info = f"serial port {port}"
+    if baudrate := getattr(serial, "baudrate", None):
+        info += f" at {baudrate} baud"
+    if frame_format := _frame_format(serial):
+        info += f" {frame_format}"
+    return info
+
+
 class SmartMeterBaseProtocol(Protocol, metaclass=ABCMeta):
     """
     Network protocol base class that reads smart meter messages from a stream.
@@ -131,7 +185,7 @@ class SmartMeterBaseProtocol(Protocol, metaclass=ABCMeta):
     def _set_transport_info(self) -> None:
         if self._transport:
             if hasattr(self._transport, "serial"):
-                self._transport_info = str(self._transport.serial)
+                self._transport_info = _serial_info(self._transport.serial)
             else:
                 peer_name = self._transport.get_extra_info("peername")
                 if peer_name:
@@ -245,12 +299,13 @@ class SmartMeterMessageProtocol(SmartMeterBaseProtocol):
     """
     Network protocol that reads smart meter messages from a stream and forwards them to a queue.
 
-    When the user wants to requests a transport to use with this protocol,
+    When the user wants to request a transport to use with this protocol,
     they pass a SmartMeterMessageProtocol factory to a utility function (e.g.,
-    EventLoop.create_connection() or serial_asyncio.create_serial_connection).
+    EventLoop.create_connection(), or create_serial_connection() of serialx or
+    pyserial-asyncio).
 
     Example:
-        await serial_asyncio.create_serial_connection(loop, lambda: SmartMeterMessageProtocol(queue, [ModeDReader()]), url="/dev/tty01")
+        await serialx.create_serial_connection(loop, lambda: SmartMeterMessageProtocol(queue, [ModeDReader()]), url="/dev/tty01", baudrate=115200)
     """
 
     def __init__(
@@ -276,12 +331,13 @@ class SmartMeterMessagePayloadProtocol(SmartMeterBaseProtocol):
     """
     Network protocol that reads smart meter messages from a stream and forwards their payload to a queue.
 
-    When the user wants to requests a transport to use with this protocol,
+    When the user wants to request a transport to use with this protocol,
     they pass a SmartMeterMessagePayloadProtocol factory to a utility function (e.g.,
-    EventLoop.create_connection() or serial_asyncio.create_serial_connection).
+    EventLoop.create_connection(), or create_serial_connection() of serialx or
+    pyserial-asyncio).
 
     Example:
-        await serial_asyncio.create_serial_connection(loop, lambda: SmartMeterMessagePayloadProtocol(queue, [ModeDReader()]), url="/dev/tty01")
+        await serialx.create_serial_connection(loop, lambda: SmartMeterMessagePayloadProtocol(queue, [ModeDReader()]), url="/dev/tty01", baudrate=115200)
     """
 
     def __init__(
@@ -422,7 +478,7 @@ class ConnectionManager:
         """Wait until connect_loop() has ended and the connections it closed are lost.
 
         A connection that could neither be closed nor aborted (which is logged) is not
-        waited for. A serial port is locked until its transport has closed it, which
+        waited for. A lock on a serial port is held until its transport has closed it, which
         happens after close() returns; a new connection to the same port should wait
         for this. It returns at once if connect_loop() is not running and no connection
         is closing.
@@ -586,7 +642,7 @@ class ConnectionManager:
             # The factory raised it of its own: a failed attempt like any other.
             self._failed_attempt("Connect attempt cancelled by the factory")
         except Exception as ex:  # noqa: BLE001 - keep the connection loop alive
-            self._failed_attempt("Error connecting: %s", ex)
+            self._failed_attempt("Error connecting: %s: %s", type(ex).__name__, ex)
         else:
             self.back_off_connect_error.reset()
 

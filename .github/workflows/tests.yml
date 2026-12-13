@@ -25,8 +25,46 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -e . --group dev
+      - name: Check that both serial packages are installed
+        run: python -c "import serialx, serial_asyncio"
       - name: Test
-        run: pytest --cov --cov-report=term
+        run: pytest -rs --cov --cov-report=term
+
+  # The pytest job has both serial packages installed, and han then uses serialx.
+  # This job runs the tests with only one of them, installed by its extra.
+  pytest-one-serial-package:
+    name: pytest (${{ matrix.extra }} extra only)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - extra: serialx
+            module: serialx
+            not-installed: pyserial-asyncio pyserial
+          - extra: serial
+            module: serial_asyncio
+            not-installed: serialx
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[${{ matrix.extra }}]" --group test
+      - name: Check that only the serial package of the extra is installed
+        run: |
+          python -c "import ${{ matrix.module }}"
+          for distribution in ${{ matrix.not-installed }}; do
+            if pip show --quiet "$distribution" 2>/dev/null; then
+              echo "::error::$distribution is installed"
+              exit 1
+            fi
+          done
+      - name: Test
+        run: pytest -rs
 
   lint:
     runs-on: ubuntu-latest

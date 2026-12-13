@@ -22,14 +22,17 @@ It is recommended to use provided ConnectionManager and connection factories to 
 
 ### Create protocol using transport
 
-Pass a factory for the selected protocol (SmartMeterMessagePayloadProtocol or SmartMeterMessageProtocol) to a utility function of your selected transport (e.g., EventLoop.create_connection() for TCP/IP or serial_asyncio.create_serial_connection() for serial). The readers are instances: `ModeDReader()` for P1 and `HdlcFrameReader()` for HDLC.
+Pass a factory for the selected protocol (SmartMeterMessagePayloadProtocol or SmartMeterMessageProtocol) to a utility function of your selected transport (e.g., EventLoop.create_connection() for TCP/IP or serialx.create_serial_connection() for serial). The readers are instances: `ModeDReader()` for P1 and `HdlcFrameReader()` for HDLC.
 
-Serial example:
+Serial example, with [serialx](https://pypi.org/project/serialx/):
 
 ```python
 loop = asyncio.get_running_loop()
-transport, protocol = await serial_asyncio.create_serial_connection(
-    loop, lambda: SmartMeterMessagePayloadProtocol(queue, [ModeDReader()]), url="/dev/tty01"
+transport, protocol = await serialx.create_serial_connection(
+    loop,
+    lambda: SmartMeterMessagePayloadProtocol(queue, [ModeDReader()]),
+    url="/dev/tty01",
+    baudrate=115200,
 )
 ```
 
@@ -71,11 +74,28 @@ transport, protocol = await create_tcp_message_connection(queue, host="192.168.1
 
 See [reader_async.py](reader_async.py) for a complete example.
 
+### Serial package: serialx or pyserial-asyncio
+
+The serial factories need a package for the serial port. The serial package is an optional extra, so amshan can be installed without one:
+
+- `pip install amshan[serialx]` installs [serialx](https://pypi.org/project/serialx/). This is recommended. serialx 1.15.1 or newer is required (below 2).
+- `pip install amshan[serial]` installs [pyserial-asyncio](https://pypi.org/project/pyserial-asyncio/), as before 2.4. Nothing changes for code that uses it, unless serialx is installed too (see below).
+
+The package is chosen when `han.serial_connection_factory` is imported: serialx when it is installed, even if pyserial-asyncio is installed as well, otherwise pyserial-asyncio. The choice is logged once, at debug level, by the logger `han.serial_connection_factory`. With neither installed the module can still be imported, and the serial factories raise `ImportError`. A serialx that is installed but cannot be imported, for example because one of its own dependencies is missing, stops the import of `han.serial_connection_factory` with that error: pyserial-asyncio is not used in its place. A package installed while the program runs is used after a restart.
+
+With serialx, this differs from pyserial-asyncio:
+
+- The transport settings (`url`, `baudrate`, `parity` and the others) must be keywords. By position after `readers` they raise `TypeError`. (With pyserial-asyncio that form still works, but is deprecated.)
+- The settings are those of `serialx.create_serial_connection()`, which requires a baudrate. amshan adds `baudrate=9600`, the default of pyserial, when the keyword is not given. `baudrate=None` is not replaced by 9600. serialx raises `ValueError` for a value that it does not know, like a parity of `"X"` or 3 stop bits, and `TypeError` for a keyword that the port does not take.
+- serialx locks a local serial port that it opens, like `/dev/ttyUSB0`, unless `exclusive=False` is given, so the same port cannot be opened twice. On Linux, a port that is already locked raises `OSError` with `errno.EBUSY`. A network address, like `socket://`, is not locked. pyserial locks the port only with `exclusive=True`.
+- Errors when the port is opened are not `serial.SerialException`: catch `OSError`, not `serial.SerialException`. A device that does not exist raises `FileNotFoundError`, one without access `PermissionError`, and a `socket://` address that refuses the connection `ConnectionRefusedError`.
+- `serialx.SerialException` is not an `OSError`. serialx raises it, or a subclass of it, for what it does not support: a URL scheme that it does not know, like `hwgrep://` of pyserial, and a setting that it cannot use (`serialx.UnsupportedSetting`).
+
 ### Create resilient connection with ConnectionManager
 
 ConnectionManager maintains the connection and reconnects if it is lost. A back-off retry strategy is used when reconnecting, and a simple circuit breaker is used for lost connection. The connection factory must be an `async def` function.
 
-`close()` stops the manager for good. It is synchronous, so a signal handler can call it; `connect_loop()` then returns. A serial port stays locked until its transport has closed it, which happens after `close()` returns: await `wait_closed()` before opening the port again.
+`close()` stops the manager for good. It is synchronous, so a signal handler can call it; `connect_loop()` then returns. With serialx, a lock on a local serial port is held until its transport has closed the port, which happens after `close()` returns: await `wait_closed()` before opening the port again.
 
 ```python
 queue = Queue()
