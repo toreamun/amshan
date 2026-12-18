@@ -19,26 +19,28 @@ def warn_deprecation(message: str, *, stacklevel: int = 1) -> None:
     warnings.warn(message, DeprecationWarning, stacklevel=stacklevel + 2)
 
 
-def warn_deprecated(what: str, instead: str, *, stacklevel: int = 1) -> None:
-    """Warn that what goes in amshan 3.0, and what to use instead.
+def warn_deprecated(what: str, instead: str | None, *, stacklevel: int = 1) -> None:
+    """Warn that what goes in amshan 3.0, and what to use instead, if anything.
 
     stacklevel is as for warn_deprecation.
     """
-    warn_deprecation(
-        f"{what} is deprecated and goes in amshan 3.0; use {instead} instead.",
-        stacklevel=stacklevel + 1,
+    message = f"{what} is deprecated and goes in amshan 3.0"
+    message += (
+        f"; use {instead} instead." if instead else ", with nothing in its place."
     )
+    warn_deprecation(message, stacklevel=stacklevel + 1)
 
 
 def renamed_names(
-    module: str, renamed: Mapping[str, tuple[str, object]]
+    module: str, renamed: Mapping[str, tuple[str | None, object]]
 ) -> Callable[[str], object]:
     """Return a module __getattr__ (PEP 562) that gives renamed names, with a warning.
 
-    renamed maps each old name to what to use instead and the object. A module that
-    uses this should also bind the old names under TYPE_CHECKING, and set __getattr__
-    only otherwise: a type checker takes any name as valid in a module it sees with
-    __getattr__, and would no longer report unknown names there.
+    renamed maps each old name to what to use instead, or None for nothing, and the
+    object. A module that uses this should also bind the old names under
+    TYPE_CHECKING, and set __getattr__ only otherwise: a type checker takes any name
+    as valid in a module it sees with __getattr__, and would no longer report unknown
+    names there.
     """
 
     def get_renamed(name: str) -> object:

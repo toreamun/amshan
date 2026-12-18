@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from han import obis
-from han.obis import OBIS_CODES, Obis, _to_obis_tuple
+from han.obis import Obis, _to_obis_tuple
 from han.obis_map import (
     FIELD_METER_DATETIME,
     FIELD_METER_ID,
@@ -42,7 +44,8 @@ class TestObis:
         for obis_values in expected:
             expected_obis_codes.extend(obis_values)
 
-        defined = {x.code.to_group_cde_str() for x in OBIS_CODES}
+        with pytest.warns(DeprecationWarning, match="OBIS_CODES is deprecated"):
+            defined = {x.code.to_group_cde_str() for x in obis.OBIS_CODES}
 
         for code in expected_obis_codes:
             assert code in defined
@@ -145,3 +148,50 @@ def test_the_new_names_give_no_warning() -> None:
     assert obis.ObisTuple is not None
     assert CODE.as_tuple() == (1, 0, 31, 7, 0, None)
     assert CODE.to_group_cde_str() == "31.7.0"
+
+
+@pytest.mark.parametrize(
+    "name", ["OBIS_CODES", "ObisInfo", "ObisUnit", "RegisterCategory"]
+)
+def test_the_table_of_obis_codes_is_deprecated(name: str) -> None:
+    """Nothing uses the table, and it goes in 3.0 with its types."""
+    message = (
+        f"han.obis.{name} is deprecated and goes in amshan 3.0, with nothing in its "
+        "place."
+    )
+    with pytest.warns(DeprecationWarning, match=re.escape(message)):
+        value = getattr(obis, name)
+
+    assert value
+
+
+def test_a_star_import_still_gives_the_table_with_a_warning() -> None:
+    """Until 3.0, as before the table was deprecated."""
+    namespace: dict[str, object] = {}
+    with pytest.warns(DeprecationWarning, match="amshan 3.0") as record:
+        exec("from han.obis import *", namespace)  # noqa: S102
+
+    assert sorted(str(warning.message).split()[0] for warning in record) == [
+        "han.obis.OBIS_CODES",
+        "han.obis.ObisInfo",
+        "han.obis.ObisUnit",
+        "han.obis.RegisterCategory",
+    ]
+    assert namespace["OBIS_CODES"]
+
+
+@pytest.mark.parametrize(
+    ("code", "name"),
+    [
+        # Blue Book Ed. 13, 7.5.1, table 50: C 21 to 40 is L1, and C 2 is A-
+        ("24.7.0", "Negative reactive instantaneous power (Q-) in phase L1"),
+        ("2.8.0", "Negative active energy (A-) total"),
+    ],
+)
+def test_the_table_names_the_phase_and_the_direction_of_the_code(
+    code: str, name: str
+) -> None:
+    """The table is public until it goes, so its texts are right."""
+    with pytest.warns(DeprecationWarning, match="OBIS_CODES is deprecated"):
+        table = obis.OBIS_CODES
+    assert {x.code.to_group_cde_str(): x.name for x in table}[code] == name

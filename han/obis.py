@@ -23,6 +23,8 @@ from typing import TYPE_CHECKING
 
 from han._deprecation import renamed_names, warn_deprecated, warn_deprecation
 
+# The table and its types are deprecated, and stay here until amshan 3.0 so that a
+# star import gives them with the warning
 __all__ = [
     "OBIS_CODES",
     "Obis",
@@ -380,7 +382,7 @@ OBIS_CODES = [
     ObisInfo(
         Obis.from_string("24.7.0"),
         RegisterCategory.INSTANTANEOUS_POWER,
-        "Negative reactive instantaneous power (Q-) in phase L2",
+        "Negative reactive instantaneous power (Q-) in phase L1",
         ObisUnit.KVAR,
         1,
     ),
@@ -490,7 +492,7 @@ OBIS_CODES = [
     ObisInfo(
         Obis.from_string("2.8.0"),
         RegisterCategory.ACTIVE_ENERGY,
-        "Negative active energy (A+) total",
+        "Negative active energy (A-) total",
         ObisUnit.KWH,
     ),
     ObisInfo(
@@ -550,7 +552,7 @@ OBIS_CODES = [
 ]
 
 
-# Misspelled names, kept until amshan 3.0.
+# Misspelled names, and the table of codes that nothing uses, kept until amshan 3.0.
 if TYPE_CHECKING:
     ObisTupple = ObisTuple
     to_obis_tupple = _to_obis_tuple
@@ -563,5 +565,10 @@ else:
                 f"{__name__}.Obis.from_string(code).as_tuple()",
                 _to_obis_tuple,
             ),
+            "OBIS_CODES": (None, OBIS_CODES),
+            "ObisInfo": (None, ObisInfo),
+            "ObisUnit": (None, ObisUnit),
+            "RegisterCategory": (None, RegisterCategory),
         },
     )
+    del OBIS_CODES, ObisInfo, ObisUnit, RegisterCategory
