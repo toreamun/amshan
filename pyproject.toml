@@ -50,7 +50,7 @@ Issues = "https://github.com/toreamun/amshan/issues"
 # What the tests need, without a serial package: CI installs an extra with it, to run
 # the tests with only that serial package.
 test = [
-    "hypothesis==6.173.3",
+    "hypothesis==6.177.1",
     "packaging==26.4",
     "pytest==9.2.0",
     "pytest-asyncio==1.5.0",
@@ -59,12 +59,12 @@ test = [
 ]
 dev = [
     { include-group = "test" },
-    "mypy==2.4.1",
+    "mypy==2.5.0",
     "paho-mqtt==2.2.0",
     "pyserial-asyncio==0.6",
-    "ruff==0.17.7",
+    "ruff==0.17.8",
     "serialx==1.15.1",
-    "types-pyserial==3.5.0.20261206",
+    "types-pyserial==3.5.0.20261216",
 ]
 
 [tool.setuptools]
