@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import contextlib
 import gc
+import importlib.util
 import logging
+import sys
 from collections.abc import Callable, Iterator
 from datetime import datetime
-from typing import Any
+from typing import Any, NoReturn
 
 import construct
 import pytest
@@ -16,7 +18,7 @@ import tests.test_aidon
 import tests.test_dlde
 import tests.test_kaifa
 import tests.test_kamstrup
-from han import aidon, autodecoder, kaifa, kamstrup
+from han import aidon, autodecoder, kaifa, kamstrup, protection
 from han.autodecoder import AutoDecoder
 from han.common import DlmsMessage
 from han.dlde import DataReadout
@@ -1682,3 +1684,364 @@ def test_reading_the_decoder_list_through_a_subclass_is_deprecated_too() -> None
         decoders = PlainDecoder.payload_decoder_functions
 
     assert decoders is PlainDecoder._decoders
+
+
+needs_cryptography = pytest.mark.skipif(
+    not importlib.util.find_spec("cryptography"),
+    reason="cryptography (amshan[crypto]) is not installed",
+)
+
+
+def _keys(
+    encryption_key: bytes = frames.ENCRYPTION_KEY,
+    authentication_key: bytes | None = frames.AUTHENTICATION_KEY,
+) -> Any:
+    from han.protection import SecurityKeys  # noqa: PLC0415
+
+    return SecurityKeys(encryption_key, authentication_key=authentication_key)
+
+
+@needs_cryptography
+@pytest.mark.parametrize(
+    "llc",
+    [
+        pytest.param(frames.LLC, id="LLC E6 E7 00"),
+        pytest.param(b"\xe6\xe6\x00", id="LLC E6 E6 00"),
+        pytest.param(b"", id="APDU without LLC"),
+    ],
+)
+@pytest.mark.parametrize("security_control", [0x30, 0x20, 0x10])
+def test_encrypted_message_is_decoded_with_the_keys(
+    llc: bytes, security_control: int
+) -> None:
+    expected = AutoDecoder().decode_message_payload(KAMSTRUP_LIST)
+    assert expected is not None
+    payload = llc + frames.ciphered(
+        KAMSTRUP_LIST[3:], security_control=security_control
+    )
+
+    # A message only encrypted is refused with an authentication key
+    authentication_key = frames.AUTHENTICATION_KEY if security_control & 0x10 else None
+    decoder = AutoDecoder(security_keys=_keys(authentication_key=authentication_key))
+
+    assert decoder.decode_message_payload(payload) == expected
+    assert decoder.previous_success_decoder == "Kamstrup_frame"
+
+
+@needs_cryptography
+def test_encrypted_apdu_with_an_llc_header_inside_is_decoded() -> None:
+    payload = frames.LLC + frames.ciphered(KAMSTRUP_LIST)
+
+    decoded = AutoDecoder(security_keys=_keys()).decode_message_payload(payload)
+
+    assert decoded == AutoDecoder().decode_message_payload(KAMSTRUP_LIST)
+
+
+@needs_cryptography
+def test_message_that_is_not_encrypted_is_decoded_also_with_keys() -> None:
+    decoder = AutoDecoder(security_keys=_keys())
+
+    assert decoder.decode_message_payload(KAMSTRUP_LIST) == (
+        AutoDecoder().decode_message_payload(KAMSTRUP_LIST)
+    )
+
+
+@needs_cryptography
+def test_encrypted_message_is_decoded_as_a_message_too() -> None:
+    """decode_message reads the payload of the frame, which has the LLC header."""
+    (frame,) = HdlcFrameReader(use_octet_stuffing=False).read(
+        frames.hdlc_frame(frames.LLC + frames.ciphered(KAMSTRUP_LIST[3:]))
+    )
+
+    decoded = AutoDecoder(security_keys=_keys()).decode_message(frame)
+
+    assert decoded == AutoDecoder().decode_message_payload(KAMSTRUP_LIST)
+
+
+@needs_cryptography
+def test_wrong_key_is_logged_as_warning_once_then_debug(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    payload = frames.LLC + frames.ciphered(KAMSTRUP_LIST[3:])
+    decoder = AutoDecoder(security_keys=_keys(authentication_key=bytes(16)))
+
+    with caplog.at_level(logging.DEBUG, logger="han.autodecoder"):
+        assert decoder.decode_message_payload(payload) is None
+        assert decoder.decode_message_payload(payload) is None
+
+    levels = [r.levelno for r in caplog.records if "key" in r.getMessage()]
+    assert levels == [logging.WARNING, logging.DEBUG]
+    assert decoder.previous_success_decoder is None
+
+
+@needs_cryptography
+def test_message_that_cannot_be_decrypted_is_not_given_to_the_decoders(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    given: list[bytes] = []
+    monkeypatch.setattr(AutoDecoder, "_decoders", [("Fake", given.append)])
+    payload = frames.LLC + frames.ciphered(KAMSTRUP_LIST[3:])
+
+    AutoDecoder(security_keys=_keys(encryption_key=bytes(16))).decode_message_payload(
+        payload
+    )
+
+    assert given == []
+
+
+@needs_cryptography
+def test_keys_are_not_logged(caplog: pytest.LogCaptureFixture) -> None:
+    wrong = AutoDecoder(security_keys=_keys(authentication_key=bytes(range(32, 48))))
+    payload = frames.LLC + frames.ciphered(KAMSTRUP_LIST[3:])
+
+    with caplog.at_level(logging.DEBUG, logger="han"):
+        wrong.decode_message_payload(payload)
+
+    for key in (frames.ENCRYPTION_KEY, bytes(range(32, 48))):
+        assert key.hex() not in caplog.text.lower()
+        assert repr(key) not in caplog.text
+        assert str(list(key)) not in caplog.text
+
+
+def test_keys_without_cryptography_tell_which_extra_is_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(sys.modules, "cryptography", None)
+    monkeypatch.setitem(sys.modules, "cryptography.hazmat.primitives.ciphers", None)
+
+    with pytest.raises(ModuleNotFoundError, match=r"amshan\[crypto\]"):
+        AutoDecoder(security_keys=protection.SecurityKeys(frames.ENCRYPTION_KEY))
+
+
+@needs_cryptography
+def test_apdu_without_llc_is_not_taken_for_one_with_llc() -> None:
+    """The second octet of this system title is 0xDB, as the APDU after an LLC header."""
+    payload = frames.ciphered(
+        KAMSTRUP_LIST[3:], system_title=b"K\xdbM\x00\x00\x00\x00\x01"
+    )
+
+    decoded = AutoDecoder(security_keys=_keys()).decode_message_payload(payload)
+
+    assert decoded == AutoDecoder().decode_message_payload(KAMSTRUP_LIST)
+
+
+@needs_cryptography
+def test_warning_keeps_no_error_with_the_keys_in_its_traceback(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A handler that shows the locals of a traceback would show the keys."""
+    payload = frames.LLC + frames.ciphered(KAMSTRUP_LIST[3:])
+    decoder = AutoDecoder(security_keys=_keys(authentication_key=bytes(16)))
+
+    with caplog.at_level(logging.WARNING, logger="han.autodecoder"):
+        decoder.decode_message_payload(payload)
+
+    (record,) = caplog.records
+    assert all(isinstance(arg, str) for arg in record.args or ())
+    assert record.exc_info is None
+
+
+@needs_cryptography
+def test_wrong_encryption_key_without_the_authentication_key_is_told(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The content cannot be verified, so a wrong key gives noise that no decoder
+    accepts: the log says the key may be wrong, and counts the messages as encrypted."""
+    payload = frames.LLC + frames.ciphered(KAMSTRUP_LIST[3:], security_control=0x20)
+    decoder = AutoDecoder(
+        security_keys=_keys(encryption_key=bytes(16), authentication_key=None)
+    )
+
+    with caplog.at_level(logging.WARNING, logger="han.autodecoder"):
+        for _ in range(10):
+            assert decoder.decode_message_payload(payload) is None
+
+    told, run = _warnings(caplog)
+    assert "encryption key may be wrong" in told
+    assert "10 of them encrypted" in run
+    levels = [r.levelno for r in caplog.records if "key may be wrong" in r.getMessage()]
+    assert levels == [logging.WARNING]
+
+
+@needs_cryptography
+def test_message_only_authenticated_and_not_decoded_does_not_blame_the_key(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Without the authentication key it is not verified, but the encryption key was
+    not used: no decoder knows the list."""
+    payload = frames.LLC + frames.ciphered(b"\x0f unknown list", security_control=0x10)
+    decoder = AutoDecoder(security_keys=_keys(authentication_key=None))
+
+    with caplog.at_level(logging.WARNING, logger="han.autodecoder"):
+        assert decoder.decode_message_payload(payload) is None
+
+    assert "key" not in caplog.text
+
+
+@needs_cryptography
+def test_content_verified_and_not_decoded_does_not_blame_the_key(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """With the tag checked, the keys are right: no decoder knows the list."""
+    payload = frames.LLC + frames.ciphered(b"\x0f unknown list")
+    decoder = AutoDecoder(security_keys=_keys())
+
+    with caplog.at_level(logging.WARNING, logger="han.autodecoder"):
+        assert decoder.decode_message_payload(payload) is None
+
+    assert "key" not in caplog.text
+
+
+@needs_cryptography
+def test_each_kind_of_error_is_warned_once(caplog: pytest.LogCaptureFixture) -> None:
+    wrong_key = frames.LLC + frames.ciphered(
+        KAMSTRUP_LIST[3:], authentication_key=bytes(16)
+    )
+    ciphered = frames.LLC + frames.ciphered(KAMSTRUP_LIST[3:])
+    decoder = AutoDecoder(security_keys=_keys())
+
+    with caplog.at_level(logging.WARNING, logger="han.autodecoder"):
+        for payload in (wrong_key, wrong_key, ciphered[:-1], ciphered[:-2]):
+            decoder.decode_message_payload(payload)
+
+    first, second = _warnings(caplog)
+    assert "keys" in first
+    assert "malformed" in second
+
+
+@needs_cryptography
+@pytest.mark.parametrize("error", [MemoryError, RuntimeError])
+def test_other_errors_than_protection_errors_are_raised(
+    error: type[Exception], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def failing(*_: object) -> NoReturn:
+        raise error
+
+    monkeypatch.setattr(protection, "unprotect", failing)
+    payload = frames.LLC + frames.ciphered(KAMSTRUP_LIST[3:])
+
+    with pytest.raises(error):
+        AutoDecoder(security_keys=_keys()).decode_message_payload(payload)
+
+
+@needs_cryptography
+def test_authentication_key_for_a_meter_that_does_not_authenticate_is_told(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """No key is shown to be wrong: the authentication key is to be left out."""
+    payload = frames.LLC + frames.ciphered(KAMSTRUP_LIST[3:], security_control=0x20)
+
+    with caplog.at_level(logging.WARNING, logger="han.autodecoder"):
+        AutoDecoder(security_keys=_keys()).decode_message_payload(payload)
+
+    (warning,) = _warnings(caplog)
+    assert "leave it out" in warning
+    assert "Check the keys" not in warning
+
+
+def _with_security_control(apdu: bytes, security_control: int) -> bytes:
+    """Return the general-glo-ciphering APDU with another security control octet."""
+    length = apdu[10]
+    position = 11 + (length & 0x7F if length & 0x80 else 0)
+    return apdu[:position] + bytes([security_control]) + apdu[position + 1 :]
+
+
+@needs_cryptography
+@pytest.mark.parametrize("llc", [frames.LLC, b""])
+def test_encrypted_p1_telegram_is_decoded(llc: bytes) -> None:
+    """Luxembourg meters send their P1 telegram encrypted as general-glo-ciphering."""
+    telegram = b"/Lux5\\253663629_D\r\n\r\n1-0:1.7.0(0001.234*kW)\r\n!"
+    payload = llc + frames.ciphered(telegram)
+
+    decoded = AutoDecoder(security_keys=_keys()).decode_message_payload(payload)
+
+    assert decoded is not None
+    assert decoded["active_power_import"] == 1234
+
+
+def _not_decrypted(kind: str) -> bytes:
+    """Return a payload that cannot be decrypted, for the reason named."""
+    ciphered = frames.ciphered(KAMSTRUP_LIST[3:])
+    if kind == "wrong key":
+        ciphered = frames.ciphered(KAMSTRUP_LIST[3:], authentication_key=bytes(16))
+    elif kind == "suite 2":
+        ciphered = _with_security_control(ciphered, 0x32)
+    elif kind == "cut short":
+        ciphered = ciphered[:-1]
+    return frames.LLC + ciphered
+
+
+@needs_cryptography
+@pytest.mark.parametrize(
+    ("kind", "says", "does_not_say"),
+    [
+        ("wrong key", "keys", "not read"),
+        ("suite 2", "not read", "keys"),
+        ("cut short", "malformed", "keys"),
+    ],
+)
+def test_message_not_decrypted_is_logged_with_why(
+    kind: str, says: str, does_not_say: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    payload = _not_decrypted(kind)
+    decoder = AutoDecoder(security_keys=_keys())
+
+    with caplog.at_level(logging.WARNING, logger="han.autodecoder"):
+        assert decoder.decode_message_payload(payload) is None
+
+    (warning,) = _warnings(caplog)
+    assert says in warning.lower()
+    assert does_not_say not in warning.lower()
+
+
+def test_warning_after_messages_not_decrypted_does_not_say_han_cannot_read_them(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Without keys han could read them: the warning says only they are encrypted."""
+    payload = frames.LLC + frames.general_glo_ciphering()
+    decoder = AutoDecoder()
+
+    with caplog.at_level(logging.WARNING, logger="han.autodecoder"):
+        for _ in range(10):
+            decoder.decode_message_payload(payload)
+
+    (warning,) = _warnings(caplog)
+    assert "10 of them encrypted" in warning
+    assert "does not read" not in warning
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        (b"\xdb\x08", True),
+        (b"\xe6\xe7\x00\xdb\x08", True),
+        (b"\xe6\xe6\x00\xdb\x08", True),
+        (b"\x0f\x40\x00\x00\x00", False),
+        (b"\xe6\xe7\x00\x0f\x40", False),
+        (b"\xe6\xe7\x01\xdb\x08", False),
+        (b"\x00\x00\x00\xdb\x08", False),
+        (b"\xdb", True),
+        (b"\xe6\xe7\x00", False),
+        (b"\xe6\xe6\x00", False),
+        (b"\xe7\xe6\x00\xdb\x08", False),
+        (b"\x0f\x40\x00\x00\x00\xdb", False),
+        (b"", False),
+    ],
+)
+def test_protected_payload_is_told_apart(payload: bytes, expected: bool) -> None:
+    """Also without cryptography, as without keys."""
+    assert protection.is_protected(payload) is expected
+
+
+def test_protection_is_described_without_cryptography(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """As in setup, before any key is given, where cryptography may be missing."""
+    monkeypatch.setitem(sys.modules, "cryptography", None)
+    monkeypatch.setitem(sys.modules, "cryptography.hazmat.primitives.ciphers", None)
+
+    info = protection.describe_protection(frames.LLC + frames.general_glo_ciphering())
+
+    assert info is not None
+    assert info.authenticated
+    assert info.encrypted

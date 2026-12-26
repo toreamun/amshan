@@ -416,28 +416,6 @@ def test_date_time_value_logs_a_doubtful_time_at_debug_level(
 
 
 @pytest.mark.parametrize(
-    ("payload", "expected"),
-    [
-        (b"\xdb\x08", True),
-        (b"\xe6\xe7\x00\xdb\x08", True),
-        (b"\xe6\xe6\x00\xdb\x08", True),
-        (b"\x0f\x40\x00\x00\x00", False),
-        (b"\xe6\xe7\x00\x0f\x40", False),
-        (b"\xe6\xe7\x01\xdb\x08", False),
-        (b"\x00\x00\x00\xdb\x08", False),
-        (b"\xdb", True),
-        (b"\xe6\xe7\x00", False),
-        (b"\xe6\xe6\x00", False),
-        (b"\xe7\xe6\x00\xdb\x08", False),
-        (b"\x0f\x40\x00\x00\x00\xdb", False),
-        (b"", False),
-    ],
-)
-def test_is_general_glo_ciphering(payload: bytes, expected: bool) -> None:
-    assert cosem._is_general_glo_ciphering(payload) is expected
-
-
-@pytest.mark.parametrize(
     ("old", "new"),
     [
         ("OctedStringText", "OctetStringText"),

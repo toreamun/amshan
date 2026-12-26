@@ -145,6 +145,24 @@ decoded = decoder.decode_message_payload(frame)
 
 `decode_message_payload()` takes the payload of a frame, as SmartMeterMessagePayloadProtocol puts on its queue. `decode_message()` takes a whole message, as SmartMeterMessageProtocol puts on its queue.
 
+# Decrypt protected messages
+
+Some meters encrypt their messages. Kamstrup meters in Denmark, for example, send each message as a DLMS general-glo-ciphering APDU protected with AES-GCM-128, which han reads. Install the extra `crypto` of the package `amshan` (`pip install amshan[crypto]`, which installs [cryptography](https://pypi.org/project/cryptography/)), and give the keys from the grid company to `AutoDecoder` of the module `han.autodecoder`. Without cryptography, `AutoDecoder(security_keys=...)` raises ModuleNotFoundError.
+
+```python
+from han.autodecoder import AutoDecoder
+from han.protection import SecurityKeys
+
+keys = SecurityKeys.from_hex(
+    "000102030405060708090A0B0C0D0E0F",  # encryption key (GUEK)
+    authentication_key="D0D1D2D3D4D5D6D7D8D9DADBDCDDDEDF",  # GAK, only if the meter authenticates
+)
+decoder = AutoDecoder(security_keys=keys)
+decoded = decoder.decode_message_payload(payload)
+```
+
+Messages that are not protected are decoded as before, also with keys. With the authentication key the tag of each message is checked, and an authentication key given for messages that are not authenticated is refused (`NotAuthenticatedError`), so that a changed message cannot pass unchecked. Without it the messages are read without that check, and a wrong encryption key can only be suspected: `AutoDecoder` logs it when no decoder accepts the decrypted content. [han.protection](han/protection.py) also tells, without keys, whether and how a message is protected (`is_protected()`, `describe_protection()`), and takes the protection off a payload (`unprotect()`), with an error that tells a message that fails its check with the keys (a wrong key or a changed message, told only when the message is authenticated and the authentication key is given) from protection han does not read and from a broken message. Messages protected otherwise, such as with AES-GCM-256 or compressed, are not read yet. Keys are never shown by `repr`; log only the text of an error from `unprotect()`, not a traceback with its local variables, as they hold the keys.
+
 # Public API and stability
 
 What each module lists in `__all__` is the public API, and changes only in a major version. Other names can still be imported and are removed only after a deprecation, but are not documented and may change in other ways; the construct structures of the meter modules are for advanced use, and their form may change in minor versions. Names that start with `_` are private to the package.

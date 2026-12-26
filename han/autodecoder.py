@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 import construct
 
-from han import aidon, cosem, dlde, kaifa, kamstrup
+from han import aidon, dlde, kaifa, kamstrup, protection
 from han._deprecation import warn_deprecation
 from han.common import MeterMessageBase
 
@@ -37,6 +37,27 @@ class _DeprecatedDecoderList:
 
 
 _LOGGER = logging.getLogger(__name__)
+
+_NOT_UNPROTECTED_LOG_TEXT = "Encrypted message not decrypted (%s)"
+
+# What is logged when a protected message cannot be unprotected, by error; else
+# _NOT_UNPROTECTED_LOG_TEXT
+_NOT_UNPROTECTED_LOG_TEXTS: dict[type[protection.ProtectionError], str] = {
+    protection.AuthenticationError: (
+        "Encrypted message not decrypted (%s). Check the keys of the meter"
+    ),
+    protection.NotAuthenticatedError: _NOT_UNPROTECTED_LOG_TEXT,
+    protection.MalformedProtectionError: (
+        "Encrypted message not decrypted, as it is malformed (%s)"
+    ),
+}
+
+# The decoders read past the three octets of an LLC header before the APDU, and
+# check none of them
+_LLC_HEADER = b"\xe6\xe7\x00"
+
+# A P1 telegram begins with its identification line (EN 62056-21)
+_P1_START = bytes((dlde.START_CHARACTER_HEX,))
 
 # AutoDecoder warns once for each run of this many messages in a row that could not be
 # decoded. The class docstring gives the number too.
@@ -70,13 +91,22 @@ class AutoDecoder:
     message class, then at debug level; ``MemoryError`` and ``RecursionError`` are
     raised.
 
-    An encrypted message (a general-glo-ciphering APDU, with or without the LLC header;
-    han reads no such APDU, even one that is only authenticated) is not decoded: this is
-    logged at info level the first time in each AutoDecoder, then at debug level. After
-    10 messages in a row that could not be decoded (encrypted, empty, unreadable or
-    accepted by no decoder), a warning is logged, once for each such run, saying how
-    many of them were encrypted, if any; when a message is decoded again after the
-    warning, this is logged at info level and the count starts over.
+    An encrypted message (a general-glo-ciphering APDU, with or without the LLC header)
+    is decrypted with the keys given to the AutoDecoder, and then decoded as any other
+    (see han.protection for what is read). One that cannot be decrypted, as with a wrong
+    key, is logged as a warning the first time for each kind of error, then at debug
+    level. So is one decrypted without being verified (the authentication key is not
+    given, or the message is not authenticated) that no decoder accepts: the
+    encryption key may be wrong. A message only authenticated is read without the
+    encryption key, so this is not said of it. A message that is not encrypted is decoded also with
+    keys: the keys do not make the AutoDecoder refuse it. Without keys an encrypted
+    message is not decoded: this is logged at info level the first time in each
+    AutoDecoder, then at debug level. Errors from decrypting other than those of
+    han.protection are raised. After 10 messages in a row that could not be decoded
+    (encrypted, empty, unreadable or accepted by no decoder), a warning is logged, once
+    for each such run, saying how many of them were encrypted, if any; when a message
+    is decoded again after the warning, this is logged at info level and the count
+    starts over.
     """
 
     # The decoders, in the order they are tried. The family of a decoder (the
@@ -110,8 +140,15 @@ class AutoDecoder:
             return cls._decoders
         return cast("list[_NamedDecoder]", replaced)
 
-    def __init__(self) -> None:
-        """Initialize AutoDecoder."""
+    def __init__(self, *, security_keys: protection.SecurityKeys | None = None) -> None:
+        """Initialize AutoDecoder.
+
+        With ``security_keys``, an encrypted message is decrypted with them and then
+        decoded; this needs cryptography, the extra amshan[crypto].
+        """
+        if security_keys is not None:
+            protection._require_cryptography()
+        self.__security_keys = security_keys
         self.__previous_success: str | None = None
 
         # Family of the last message only one decoder could decode.
@@ -142,8 +179,8 @@ class AutoDecoder:
         Decode meter message payload as a dictionary.
 
         The decoders are tried; see the class docstring for which result is used.
-        :rtype: dictionary, or None if the payload is encrypted or none of the decoders
-            worked.
+        :rtype: dictionary, or None if the payload is encrypted and cannot be
+            decrypted, or none of the decoders worked.
         """
         return self._decode(payload, None)
 
@@ -179,14 +216,14 @@ class AutoDecoder:
     def _decode(
         self, payload: bytes, message: MeterMessageBase | None
     ) -> dict[str, str | int | float | datetime] | None:
-        if cosem._is_general_glo_ciphering(payload):
-            self._log_first_time(
-                ("encrypted",),
-                "Message is encrypted (general-glo-ciphering), which han does not read",
-                level=logging.INFO,
-            )
-            self._not_decoded(encrypted=True)
-            return None
+        # Decrypted with a key that was not verified, as noise from a wrong key may be
+        key_not_verified = False
+        if protection.is_protected(payload):
+            unprotected = self._unprotect(payload)
+            if unprotected is None:
+                self._not_decoded(encrypted=True)
+                return None
+            payload, key_not_verified = unprotected
         accepted: list[tuple[str, dict[str, str | int | float | datetime]]] = []
         # Why each decoder rejected the message, kept as text (and only for debug
         # logging): an exception would keep this frame alive through its traceback.
@@ -224,7 +261,7 @@ class AutoDecoder:
                     len(payload),
                     "; ".join(rejected),
                 )
-            self._not_decoded()
+            self._not_accepted(key_not_verified=key_not_verified)
             return None
         if len(accepted) == 1:
             name, decoded = accepted[0]
@@ -245,6 +282,17 @@ class AutoDecoder:
         self._decoded()
         return decoded
 
+    def _not_accepted(self, *, key_not_verified: bool) -> None:
+        """Count a message no decoder accepted; one decrypted with a key not verified
+        may have been decrypted with a wrong key."""
+        if key_not_verified:
+            self._log_first_time(
+                ("not verified",),
+                "Decrypted message not decoded: its content could not be verified, so "
+                "the encryption key may be wrong (or no decoder knows the list)",
+            )
+        self._not_decoded(encrypted=key_not_verified)
+
     def _decoded(self) -> None:
         """Note a decoded message, and say so if there was a warning before it."""
         if self.__not_decoded_in_a_row >= _NOT_DECODED_IN_A_ROW_TO_WARN:
@@ -264,10 +312,45 @@ class AutoDecoder:
                 "%d messages in a row could not be decoded%s; debug logging for "
                 "han.autodecoder shows why",
                 self.__not_decoded_in_a_row,
-                f", {self.__encrypted_in_a_row} of them encrypted, which han does not read"
+                f", {self.__encrypted_in_a_row} of them encrypted"
                 if self.__encrypted_in_a_row
                 else "",
             )
+
+    def _unprotect(self, payload: bytes) -> tuple[bytes, bool] | None:
+        """Return the protected payload unprotected, for the decoders, and whether it
+        was decrypted with a key that was not verified, or None.
+
+        None without keys, or when the protection cannot be taken off. An APDU gets
+        an LLC header, as the decoders read past one before it; the text of a P1
+        telegram gets none. Why a payload cannot be unprotected is logged as a warning
+        the first time for each kind of error, then at debug level. Only the text of
+        the error is logged, and it has no key.
+        """
+        keys = self.__security_keys
+        if keys is None:
+            self._log_first_time(
+                ("encrypted",),
+                "Message is encrypted (general-glo-ciphering), and no keys are given "
+                "to decrypt it",
+                level=logging.INFO,
+            )
+            return None
+        try:
+            unprotected = protection.unprotect(payload, keys)
+        except protection.ProtectionError as ex:
+            # The text only: the traceback of the error has the keys in its locals
+            self._log_first_time(
+                ("decrypt", type(ex)),
+                _NOT_UNPROTECTED_LOG_TEXTS.get(type(ex), _NOT_UNPROTECTED_LOG_TEXT),
+                str(ex),
+            )
+            return None
+        content = unprotected.content
+        if not content.startswith(_P1_START):
+            content = _LLC_HEADER + content
+        decrypted = unprotected.protection.encrypted is True
+        return content, decrypted and not unprotected.verified
 
     def _log_first_time(
         self,
