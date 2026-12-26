@@ -1239,3 +1239,23 @@ def test_kamstrup_power_factor_and_phase_energy_scale_alike_for_ct_meters(
     energy = decoded[obis_map.FIELD_ACTIVE_POWER_IMPORT_TOTAL_L1]
     assert energy == 77452500
     assert type(energy) is int
+
+
+@pytest.mark.xfail(
+    reason="no Kamstrup list known sends the energy of each tariff, and it is scaled "
+    "only if its code is in the table of the decoder",
+    raises=AssertionError,
+    strict=True,
+)
+def test_energy_of_a_tariff_is_scaled_as_the_total() -> None:
+    decoded = kamstrup.decode_frame_content(
+        kamstrup_list(
+            frames.obis("1.1.1.8.0.255") + frames.double_long_unsigned(12345),
+            frames.obis("1.1.1.8.1.255") + frames.double_long_unsigned(12345),
+        )
+    )
+
+    assert (
+        decoded["active_power_import_total_tariff_1"]
+        == decoded["active_power_import_total"]
+    )

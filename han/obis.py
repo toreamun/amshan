@@ -290,6 +290,7 @@ class ObisUnit(Enum):
     KVARH = "kvarh"
     AMPERE = "A"
     VOLT = "V"
+    HERTZ = "Hz"
 
 
 @dataclass(frozen=True)
@@ -545,6 +546,120 @@ OBIS_CODES = [
         RegisterCategory.ACTIVE_ENERGY_PHASES,
         "Positive active energy (A+) in phase L3 total",
         ObisUnit.KWH,
+        3,
+    ),
+    ObisInfo(
+        Obis.from_string("1.8.1"),
+        RegisterCategory.ACTIVE_ENERGY,
+        "Positive active energy (A+) in tariff 1",
+        ObisUnit.KWH,
+    ),
+    ObisInfo(
+        Obis.from_string("1.8.2"),
+        RegisterCategory.ACTIVE_ENERGY,
+        "Positive active energy (A+) in tariff 2",
+        ObisUnit.KWH,
+    ),
+    ObisInfo(
+        Obis.from_string("1.8.3"),
+        RegisterCategory.ACTIVE_ENERGY,
+        "Positive active energy (A+) in tariff 3",
+        ObisUnit.KWH,
+    ),
+    ObisInfo(
+        Obis.from_string("1.8.4"),
+        RegisterCategory.ACTIVE_ENERGY,
+        "Positive active energy (A+) in tariff 4",
+        ObisUnit.KWH,
+    ),
+    ObisInfo(
+        Obis.from_string("2.8.1"),
+        RegisterCategory.ACTIVE_ENERGY,
+        "Negative active energy (A-) in tariff 1",
+        ObisUnit.KWH,
+    ),
+    ObisInfo(
+        Obis.from_string("2.8.2"),
+        RegisterCategory.ACTIVE_ENERGY,
+        "Negative active energy (A-) in tariff 2",
+        ObisUnit.KWH,
+    ),
+    ObisInfo(
+        Obis.from_string("2.8.3"),
+        RegisterCategory.ACTIVE_ENERGY,
+        "Negative active energy (A-) in tariff 3",
+        ObisUnit.KWH,
+    ),
+    ObisInfo(
+        Obis.from_string("2.8.4"),
+        RegisterCategory.ACTIVE_ENERGY,
+        "Negative active energy (A-) in tariff 4",
+        ObisUnit.KWH,
+    ),
+    ObisInfo(
+        Obis.from_string("14.7.0"),
+        RegisterCategory.EL_NET_QUALITY,
+        "Frequency",
+        ObisUnit.HERTZ,
+    ),
+    ObisInfo(
+        Obis.from_string("96.14.0"),
+        RegisterCategory.MISC,
+        "Tariff indicator electricity",
+        None,
+    ),
+    ObisInfo(
+        Obis.from_string("96.7.21"),
+        RegisterCategory.EL_NET_QUALITY,
+        "Number of power failures in any phase",
+        None,
+    ),
+    ObisInfo(
+        Obis.from_string("96.7.9"),
+        RegisterCategory.EL_NET_QUALITY,
+        "Number of long power failures in any phase",
+        None,
+    ),
+    ObisInfo(
+        Obis.from_string("32.32.0"),
+        RegisterCategory.EL_NET_QUALITY,
+        "Number of voltage sags in phase L1",
+        None,
+        1,
+    ),
+    ObisInfo(
+        Obis.from_string("52.32.0"),
+        RegisterCategory.EL_NET_QUALITY,
+        "Number of voltage sags in phase L2",
+        None,
+        2,
+    ),
+    ObisInfo(
+        Obis.from_string("72.32.0"),
+        RegisterCategory.EL_NET_QUALITY,
+        "Number of voltage sags in phase L3",
+        None,
+        3,
+    ),
+    ObisInfo(
+        Obis.from_string("32.36.0"),
+        RegisterCategory.EL_NET_QUALITY,
+        "Number of voltage swells in phase L1",
+        None,
+        1,
+    ),
+    ObisInfo(
+        Obis.from_string("52.36.0"),
+        RegisterCategory.EL_NET_QUALITY,
+        "Number of voltage swells in phase L2",
+        None,
+        2,
+    ),
+    ObisInfo(
+        Obis.from_string("72.36.0"),
+        RegisterCategory.EL_NET_QUALITY,
+        "Number of voltage swells in phase L3",
+        None,
         3,
     ),
 ]

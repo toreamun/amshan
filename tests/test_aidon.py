@@ -808,3 +808,23 @@ def test_clock_that_is_not_a_date_time_is_rejected() -> None:
 
     with pytest.raises(ValueError, match="date-time"):
         aidon.decode_frame_content(message)
+
+
+def test_frequency_and_counts_have_their_names() -> None:
+    # The names are shared with P1; the Aidon decoder scales by the scaler in the list
+    decoded = aidon.decode_frame_content(
+        frames.data_notification(
+            frames.aidon_list(
+                frames.aidon_register(
+                    "1.0.14.7.0.255", frames.long_unsigned(5002), -2, 44
+                ),
+                frames.aidon_register(
+                    "0.0.96.7.21.255", frames.long_unsigned(4), 0, 255
+                ),
+            )
+        )
+    )
+
+    assert decoded["frequency"] == 50.02
+    assert decoded["power_failures"] == 4
+    assert type(decoded["power_failures"]) is int
