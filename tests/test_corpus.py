@@ -1,7 +1,8 @@
-"""Decode a corpus of real, public meter messages and compare with stored snapshots.
+"""Decode a corpus of public meter messages and compare with stored snapshots.
 
-The corpus in tests/corpus is collected from public GitHub issues. Meter ids are
-replaced with fake values and checksums recomputed. Any change in decoded output
+The corpus in tests/corpus is collected from public GitHub issues and from the tests of
+other open source libraries (see LICENSES there). The header of each file gives its
+source, and whether meter ids were replaced with fake values and checksums recomputed. Any change in decoded output
 shows up as a snapshot diff (update with `pytest --snapshot-update` when intended).
 """
 
