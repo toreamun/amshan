@@ -10,11 +10,22 @@ currents in 0.01 A, or in mA for CT meters, and energy in 10 Wh and 10 varh (Kam
 null-data in its place (2.9). The time in the header, when it is a point in time,
 replaces the clock in the list.
 
-Another list, "DLMS push 1" (Kamstrup 5512-2584, 5.2), as seen from Danish meters, has
-more OBIS codes than the Norwegian ones; those with no field name are keyed by their
-groups C.D.E. The document gives no scalers for it: the standard (not CT) scalers are
-applied to the OBIS codes it shares with the Norwegian lists, and the other values are
-not scaled.
+Another list, "DLMS push 1" (Kamstrup 5512-2584, 5.2), as Danish meters may send it, has
+other OBIS codes than the Norwegian ones: the power factor of each phase and in total,
+the active energy of each phase and Meter number 1, but no GS1 number or meter type. The
+document gives no scalers for it, and without the meter type a CT meter cannot be told:
+the standard (not CT) scalers are applied, so the currents of a CT meter, sent in mA,
+are decoded ten times too high. None of the documents referred to gives a scaler for the
+power factors; they are taken as hundredths because, in public Danish samples, voltage
+times current times power factor then gives the power of each phase. In the same samples
+the energy is in 10 Wh, as in the Norwegian lists: the total grows by one for each 10 Wh
+that the power gives between two messages, and the energy of the phases adds up to about
+the total, so it gets the same scaler. A Danish grid company gives the energy of this
+list in Wh, with scaler 0 (Radius, "DLMS/COSEM", 2020, 4), and the resolution is set in
+the meter, not given by the list: the energy of a meter set up to send Wh, of the phases
+as of the totals, is decoded ten times too high. Meter number 1 can be programmed again
+(Kamstrup 55121424, 2.4) and is not taken for the meter id; it is keyed by its groups
+C.D.E, as other OBIS codes with no field name are.
 
 See docs/references.md for the documents referred to.
 """
@@ -95,24 +106,39 @@ NotificationBody: construct.Struct = construct.Struct(
 
 LlcPdu: construct.Struct = cosem.get_llc_pdu_struct(NotificationBody)
 
-_field_scaling_standard = {
+# Scalers shared by all meter types, of the values whose unit is not that of their
+# field (energy in 10 Wh, power factor in hundredths). The currents depend on the
+# meter type.
+_FIELD_SCALING_COMMON = {
+    "1.1.1.8.0.255": 1,  # A14
+    "1.1.2.8.0.255": 1,  # A23
+    "1.1.3.8.0.255": 1,  # R12
+    "1.1.4.8.0.255": 1,  # R34
+    # Of "DLMS push 1"
+    "1.1.21.8.0.255": 1,  # A14 of phase L1
+    "1.1.41.8.0.255": 1,  # A14 of phase L2
+    "1.1.61.8.0.255": 1,  # A14 of phase L3
+    "1.1.22.8.0.255": 1,  # A23 of phase L1
+    "1.1.42.8.0.255": 1,  # A23 of phase L2
+    "1.1.62.8.0.255": 1,  # A23 of phase L3
+    "1.1.13.7.0.255": -2,  # Power factor total
+    "1.1.33.7.0.255": -2,  # Power factor of phase L1
+    "1.1.53.7.0.255": -2,  # Power factor of phase L2
+    "1.1.73.7.0.255": -2,  # Power factor of phase L3
+}
+
+_FIELD_SCALING_STANDARD = {
+    **_FIELD_SCALING_COMMON,
     "1.1.31.7.0.255": -2,  # IL1
     "1.1.51.7.0.255": -2,  # IL2
     "1.1.71.7.0.255": -2,  # IL3
-    "1.1.1.8.0.255": 1,  # A14
-    "1.1.2.8.0.255": 1,  # A23
-    "1.1.3.8.0.255": 1,  # R12
-    "1.1.4.8.0.255": 1,  # R34
 }
 
-_field_scaling_ct_meter = {
+_FIELD_SCALING_CT_METER = {
+    **_FIELD_SCALING_COMMON,
     "1.1.31.7.0.255": -3,  # IL1
     "1.1.51.7.0.255": -3,  # IL2
     "1.1.71.7.0.255": -3,  # IL3
-    "1.1.1.8.0.255": 1,  # A14
-    "1.1.2.8.0.255": 1,  # A23
-    "1.1.3.8.0.255": 1,  # R12
-    "1.1.4.8.0.255": 1,  # R34
 }
 
 
@@ -128,7 +154,7 @@ def _normalize_parsed_items(
     # one, get -2.
     meter_type = next((x.value for x in list_items if x.obis == "1.1.96.1.1.255"), None)
     is_ct_meter = isinstance(meter_type, str) and meter_type.startswith("685")
-    field_scaling = _field_scaling_ct_meter if is_ct_meter else _field_scaling_standard
+    field_scaling = _FIELD_SCALING_CT_METER if is_ct_meter else _FIELD_SCALING_STANDARD
 
     for measure in list_items:
         # Null-data as the value of an OBIS code: the object is not there. (Null-data

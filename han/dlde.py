@@ -20,13 +20,15 @@ number in W, Wh, VA, VAh, var, varh, V or A: a value in kW, kWh, kVA, kVAh, kvar
 kvarh is multiplied by 1000 exactly. A value in W, Wh, VA, VAh or a kilo unit is an
 integer when whole, else a float (so 0.012 kvar is the integer 12); a value in V, A,
 var or varh is always a float. A value without a known unit is kept as text, except
-the meter time.
+the meter time, which is a datetime, and the power factors when they have no unit,
+which are floats. A power factor with a unit, of any kind, is kept as text.
 
 Only data lines with exactly one value are decoded. A data line the decoder cannot read
 is left out and logged, so the other values of the readout are kept. It may be a value
-that is not valid (a value with a known unit that is not a number, or is too large for
-a float), or a format the decoder does not know (several values, an address that is
-not an OBIS code such as F.F, or a time in a form the decoder does not know). A line
+that is not valid (a value with a known unit or a power factor that is not a number,
+or is too large for a float), or a format the decoder does not know (several values,
+an address that is not an OBIS code such as F.F, or a time in a form the decoder does
+not know). A line
 of a known field is logged as a warning the first time for that field, any other line
 at debug level. A line that cannot be split into address and values (a missing ")",
 text after the last value, or a value with more than one "*") still rejects the
@@ -519,6 +521,18 @@ def _log_line_left_out(item: DataSet, reason: ValueError) -> None:
         _LOGGER.debug("P1 line %s not decoded: %s", item, reason)
 
 
+# Fields whose values have no unit but are numbers, as 1-0:13.7.0(0.992); other values
+# without a unit are kept as text
+_UNITLESS_NUMBER_FIELDS = frozenset(
+    {
+        obis_map.FIELD_POWER_FACTOR,
+        obis_map.FIELD_POWER_FACTOR_L1,
+        obis_map.FIELD_POWER_FACTOR_L2,
+        obis_map.FIELD_POWER_FACTOR_L3,
+    }
+)
+
+
 def _decode_item(item: DataSet) -> tuple[str, str | int | float | datetime]:
     """Return the name and value of a data line, or raise ValueError."""
     # Lines with several values, like the power failure log
@@ -543,7 +557,10 @@ def _decode_item(item: DataSet) -> tuple[str, str | int | float | datetime]:
 
     unit = data.unit.strip().lower() if data.unit else None
     value: str | int | float | datetime
-    if unit in ("v", "a", "var", "varh"):
+    if element_name in _UNITLESS_NUMBER_FIELDS:
+        # A power factor with any unit is not known to be in the scale of one
+        value = _finite_float(data.value) if unit is None else data.value
+    elif unit in ("v", "a", "var", "varh"):
         value = _finite_float(data.value)
     elif factor := _FACTOR_TO_BASE_UNIT.get(unit or ""):
         value = _scaled(data.value, factor)

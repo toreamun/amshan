@@ -8,7 +8,7 @@
 
 Package to help decode smart power meter data stream of IEC 62056-21 Mode D P1 or DLMS/Cosem HDLC frames used by MBUS (Meter Bus). The package can both help reading frames of meter data and/or decoding them.
 
-The package has special support for DLMS formats used by Aidon, Kaifa and Kamstrup smart meters (HAN) in Norway (See https://www.nek.no/info-ams-han-utviklere/) and Sweden. The Swedish P1 format is also supported.
+The package has special support for DLMS formats used by Aidon, Kaifa and Kamstrup smart meters (HAN) in Norway (See https://www.nek.no/info-ams-han-utviklere/) and Sweden, and for the list DLMS push 1 of Kamstrup meters in Denmark, with power factor and energy per phase. The Swedish P1 format is also supported.
 
 ## Reading asynchronous from a stream of data
 
@@ -131,9 +131,9 @@ The abort sequence is part of octet stuffing. With `use_octet_stuffing=True, use
 
 Without octet stuffing a truncated frame reads the opening flag of the next frame as data. When the reader finds that a frame is broken (it has passed the length in its frame format field, or ends at that length with a bad frame check sequence), it reads the octets of the broken frame again from the first flag inside it. Frames that the broken frame had swallowed are therefore returned, a little later, instead of being lost.
 
-# Decode norwegian and swedish messages
+# Decode norwegian, swedish and danish messages
 
-P1 readout and MBUS frames using the norwegian or swedish DLMS AMS format can be parsed into meter specific objects or decoded into a common dictionary. Modules exist for P1 (generic format), Aidon, Kaifa and Kamstrup meters, but the easiest is to use [autodecoder.AutoDecoder](han/autodecoder.py) to automatically detect meter type and decode the frame into a dictionary. The dictionary content is as far as possible common between meters. Possible dictionary keys can be found as constants in [obis_map.py](han/obis_map.py).
+P1 readout and MBUS frames using the norwegian or swedish DLMS AMS format, or the list DLMS push 1 of Kamstrup meters in Denmark, can be parsed into meter specific objects or decoded into a common dictionary. Modules exist for P1 (generic format), Aidon, Kaifa and Kamstrup meters, but the easiest is to use [autodecoder.AutoDecoder](han/autodecoder.py) to automatically detect meter type and decode the frame into a dictionary. The dictionary content is as far as possible common between meters. Possible dictionary keys can be found as constants in [obis_map.py](han/obis_map.py). A value without such a name is kept under its OBIS code, and can get a name in a minor version.
 
 Example:
 
