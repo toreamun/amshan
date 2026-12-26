@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from collections import Counter
+
 import pytest
 
 from han import obis
-from han.obis import OBIS_CODES, Obis, _to_obis_tuple
+from han.obis import OBIS_CODES, Obis, ObisUnit, _to_obis_tuple
 from han.obis_map import (
     FIELD_METER_DATETIME,
     FIELD_METER_ID,
@@ -145,3 +147,34 @@ def test_the_new_names_give_no_warning() -> None:
     assert obis.ObisTuple is not None
     assert CODE.as_tuple() == (1, 0, 31, 7, 0, None)
     assert CODE.to_group_cde_str() == "31.7.0"
+
+
+def test_each_code_has_one_name_and_one_entry() -> None:
+    names = Counter(code for codes in name_obis_map.values() for code in codes)
+    entries = Counter(info.code.to_group_cde_str() for info in OBIS_CODES)
+
+    assert [code for code, count in names.items() if count > 1] == []
+    assert [code for code, count in entries.items() if count > 1] == []
+
+
+@pytest.mark.parametrize(
+    ("code", "unit", "phase"),
+    [
+        *((f"{c}.8.{n}", ObisUnit.KWH, None) for c in (1, 2) for n in range(1, 5)),
+        ("14.7.0", ObisUnit.HERTZ, None),
+        ("96.14.0", None, None),
+        ("96.7.21", None, None),
+        ("96.7.9", None, None),
+        *(
+            (f"{c}.{d}.0", None, phase)
+            for d in (32, 36)
+            for phase, c in ((1, 32), (2, 52), (3, 72))
+        ),
+    ],
+)
+def test_unit_and_phase_of_obis_codes(
+    code: str, unit: ObisUnit | None, phase: int | None
+) -> None:
+    (info,) = [x for x in OBIS_CODES if x.code.to_group_cde_str() == code]
+
+    assert (info.unit, info.phase) == (unit, phase)

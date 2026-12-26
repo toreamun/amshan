@@ -28,21 +28,24 @@ line. A text readout with 0x00 first after its empty line is read as such conten
 too, and so given up by the reader; no meter is known to send one.
 
 A value with a known unit (in any case, and with spaces around it) is decoded as a
-number in W, Wh, VA, VAh, var, varh, V or A: a value in kW, kWh, kVA, kVAh, kvar or
+number in W, Wh, VA, VAh, var, varh, V, A or Hz: a value in kW, kWh, kVA, kVAh, kvar or
 kvarh is multiplied by 1000 exactly. A value in W, Wh, VA, VAh or a kilo unit is an
 integer when whole, else a float (so 0.012 kvar is the integer 12); a value in V, A,
-var or varh is always a float. A value without a known unit is kept as text, except
-the meter time, which is a datetime, and the power factors when they have no unit,
-which are floats. A power factor with a unit, of any kind, is kept as text.
+var, varh or Hz is always a float. A value without a known unit is kept as text, except
+the meter time, which is a datetime, the power factors when they have no unit, which
+are floats, and the counts of power failures and of voltage sags and swells, which are
+integers. A power factor with a unit, of any kind, is kept as text, and a count with
+a unit, of any kind, is left out.
 
 Only data lines with exactly one value are decoded. A data line the decoder cannot read
 is left out and logged, so the other values of the readout are kept. It may be a value
-that is not valid (a value with a known unit or a power factor that is not a number,
-or is too large for a float), or a format the decoder does not know (several values,
-an address that is not an OBIS code such as F.F, a time in a form the decoder does
-not know, or a line that cannot be split into address and values: a missing ")", text
-after the last value, or a value with more than one "*"). A line of a known field is
-logged as a warning the first time for that field, any other line at debug level.
+that is not valid (a value with a known unit or a power factor that is not a number, or
+is too large for a float, or a count that is not digits only without a unit), or a
+format the decoder does not know (several values, an address that is not an OBIS code
+such as F.F, a time in a form the decoder does not know, or a line that cannot be split
+into address and values: a missing ")", text after the last value, or a value with more
+than one "*"). A line of a known field is logged as a warning the first time for that
+field, any other line at debug level.
 
 Values are keyed by the groups C.D.E of their OBIS code, so of several lines with the
 same key, such as the lines of M-Bus devices in DSMR, the last is kept. When no line
@@ -689,7 +692,7 @@ def parse_p1_readout_content(
 
 # Units of active and apparent power and energy, and of kilo reactive power and energy,
 # with the factor to the unit given in the result: W, Wh, VA, VAh, var or varh. V, A,
-# var and varh are not here: they are always floats (see _decode_item).
+# var, varh and Hz are not here: they are always floats (see _decode_item).
 _FACTOR_TO_BASE_UNIT = {
     "w": 1,
     "wh": 1,
@@ -756,14 +759,30 @@ def _log_left_out(field: str | None, line: object, reason: ValueError) -> None:
         _LOGGER.debug("P1 line %s not decoded: %s", line, reason)
 
 
-# Fields whose values have no unit but are numbers, as 1-0:13.7.0(0.992); other values
-# without a unit are kept as text
+# Fields whose values have no unit but are numbers, as 1-0:13.7.0(0.992); the counts
+# (_COUNT_FIELDS) are integers, and other values without a unit are kept as text
 _UNITLESS_NUMBER_FIELDS = frozenset(
     {
         obis_map.FIELD_POWER_FACTOR,
         obis_map.FIELD_POWER_FACTOR_L1,
         obis_map.FIELD_POWER_FACTOR_L2,
         obis_map.FIELD_POWER_FACTOR_L3,
+    }
+)
+
+
+# Counts, sent as whole numbers without a unit, as 0-0:96.7.21(00004) (DSMR P1 5.0.2,
+# 6.12: F5(0,0))
+_COUNT_FIELDS = frozenset(
+    {
+        obis_map.FIELD_POWER_FAILURES,
+        obis_map.FIELD_LONG_POWER_FAILURES,
+        obis_map.FIELD_VOLTAGE_SAGS_L1,
+        obis_map.FIELD_VOLTAGE_SAGS_L2,
+        obis_map.FIELD_VOLTAGE_SAGS_L3,
+        obis_map.FIELD_VOLTAGE_SWELLS_L1,
+        obis_map.FIELD_VOLTAGE_SWELLS_L2,
+        obis_map.FIELD_VOLTAGE_SWELLS_L3,
     }
 )
 
@@ -795,7 +814,9 @@ def _decode_item(item: DataSet) -> tuple[str, str | int | float | datetime]:
     if element_name in _UNITLESS_NUMBER_FIELDS:
         # A power factor with any unit is not known to be in the scale of one
         value = _finite_float(data.value) if unit is None else data.value
-    elif unit in ("v", "a", "var", "varh"):
+    elif element_name in _COUNT_FIELDS:
+        value = _count(data.value, data.unit)
+    elif unit in ("v", "a", "var", "varh", "hz"):
         value = _finite_float(data.value)
     elif factor := _FACTOR_TO_BASE_UNIT.get(unit or ""):
         value = _scaled(data.value, factor)
@@ -826,6 +847,19 @@ def _scaled(text: str, factor: int) -> int | float:
     if not math.isfinite(as_float):
         raise ValueError(f"Not a number in range: {text!r}")
     return int(value) if value == value.to_integral_value() else as_float
+
+
+def _count(text: str, unit: str | None) -> int:
+    """Return the count in text: digits only, without sign, spaces or unit.
+
+    Raise ValueError otherwise, also for an empty unit, as in (4*). The text is ASCII,
+    as the readout is checked before.
+    """
+    if unit is not None:
+        raise ValueError(f"Not a count: {text!r} has the unit {unit!r}")
+    if not text.isdigit():
+        raise ValueError(f"Not a count: {text!r}")
+    return int(text)
 
 
 def _finite_float(text: str) -> float:

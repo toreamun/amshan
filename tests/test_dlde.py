@@ -992,6 +992,33 @@ LINES_LEFT_OUT = [
     pytest.param(
         "0-0:1.0.0(240230120000W)", "day", WARNING, id="time that does not exist"
     ),
+    *(
+        pytest.param(f"1-0:14.7.0({value})", reason, WARNING, id=f"frequency {value}")
+        for value, reason in (
+            ("abc*Hz", "Not a number"),
+            ("nan*Hz", "Not a number"),
+            ("inf*Hz", "Not a number"),
+        )
+    ),
+    *(
+        pytest.param(
+            f"0-0:96.7.21({value})", "count", WARNING, id=f"power failures {value}"
+        )
+        for value in (
+            "",
+            "abc",
+            "1.5",
+            "-1",
+            "+1",
+            "1_0",
+            " 5",
+            "5 ",
+            "10*s",
+            "4*kW",
+            "4*V",
+            "4*",
+        )
+    ),
     pytest.param("F.F(00000000)", "obis", DEBUG, id="address with letters"),
     pytest.param(
         "1-0:1.6.0(250903174500S)(02.398*kW)", "2 values", DEBUG, id="several values"
@@ -1599,3 +1626,72 @@ def test_checksum_with_a_sign_or_prefix_is_not_valid(prefix: str) -> None:
     checksum = raw[raw.rindex(b"!") + 1 :].strip().decode()
 
     assert not DataReadout(_with_end(raw, prefix + checksum)).is_valid
+
+
+@pytest.mark.parametrize(
+    ("line", "name", "expected"),
+    [
+        ("1-0:1.8.1(001234.567*kWh)", "active_power_import_total_tariff_1", 1234567),
+        ("1-0:1.8.2(000000.010*kWh)", "active_power_import_total_tariff_2", 10),
+        ("1-0:1.8.3(000001.000*kWh)", "active_power_import_total_tariff_3", 1000),
+        ("1-0:1.8.4(005017120*Wh)", "active_power_import_total_tariff_4", 5017120),
+        ("1-0:2.8.1(000002.500*kWh)", "active_power_export_total_tariff_1", 2500),
+        ("1-0:2.8.2(000000.000*kWh)", "active_power_export_total_tariff_2", 0),
+        ("1-0:2.8.3(000003.000*kWh)", "active_power_export_total_tariff_3", 3000),
+        ("1-0:2.8.4(000004.000*kWh)", "active_power_export_total_tariff_4", 4000),
+        # The meter of a Swiss telegram has group B 1
+        ("1-1:1.8.1(000025.600*kWh)", "active_power_import_total_tariff_1", 25600),
+    ],
+)
+def test_energy_of_each_tariff_is_named_in_wh(
+    line: str, name: str, expected: int
+) -> None:
+    decoded = _decoded_line(line)
+
+    assert decoded == {name: expected}
+    assert type(decoded[name]) is int
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [("1-0:14.7.0(50.02*Hz)", 50.02), ("1-0:14.7.0(49*HZ)", 49.0)],
+)
+def test_frequency_is_a_float_in_hz(line: str, expected: float) -> None:
+    decoded = _decoded_line(line)
+
+    assert decoded == {"frequency": expected}
+    assert type(decoded["frequency"]) is float
+
+
+@pytest.mark.parametrize(
+    ("line", "name", "expected"),
+    [
+        ("0-0:96.7.21(00010)", "power_failures", 10),
+        ("0-0:96.7.9(00002)", "long_power_failures", 2),
+        ("1-0:32.32.0(00003)", "voltage_sags_l1", 3),
+        ("1-0:52.32.0(00000)", "voltage_sags_l2", 0),
+        ("1-0:72.32.0(00045)", "voltage_sags_l3", 45),
+        ("1-0:32.36.0(00001)", "voltage_swells_l1", 1),
+        ("1-0:52.36.0(00075)", "voltage_swells_l2", 75),
+        ("1-0:72.36.0(00000)", "voltage_swells_l3", 0),
+    ],
+)
+def test_counters_are_whole_numbers(line: str, name: str, expected: int) -> None:
+    decoded = _decoded_line(line)
+
+    assert decoded == {name: expected}
+    assert type(decoded[name]) is int
+
+
+@pytest.mark.parametrize("tariff", ["0001", "0002", "T1"])
+def test_active_tariff_is_kept_as_sent(tariff: str) -> None:
+    assert _decoded_line(f"0-0:96.14.0({tariff})") == {"active_tariff": tariff}
+
+
+def test_frequency_without_hz_is_kept_as_text() -> None:
+    # As a voltage or current without its unit
+    assert _decoded_line("1-0:14.7.0(50.0)") == {"frequency": "50.0"}
+
+
+def test_a_value_in_hz_is_a_float_under_any_code() -> None:
+    assert _decoded_line("1-0:99.7.0(50*Hz)") == {"99.7.0": 50.0}
