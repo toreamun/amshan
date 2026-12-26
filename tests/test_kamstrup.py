@@ -9,7 +9,7 @@ import construct
 import pytest
 
 import tests.test_kaifa
-from han import kamstrup
+from han import kamstrup, obis_map
 from tests import frames
 from tests.assert_utils import assert_apdu, assert_obis_element
 
@@ -1111,5 +1111,131 @@ def test_kamstrup_energy_with_scaler_one_stays_an_integer(
     )
     (energy,) = (v for k, v in decoded.items() if k.endswith("_total"))
 
+    assert energy == 77452500
+    assert type(energy) is int
+
+
+def _dlms_push_1(
+    power_factors: tuple[int, int, int, int] = (30, 86, 84, 83),
+    import_energies: tuple[int, int, int] = (1200000, 2400000, 3600000),
+    export_energies: tuple[int, int, int] = (500, 1000, 2000),
+) -> bytes:
+    """Return the list "DLMS push 1" (Kamstrup 5512-2584, 5.2.1), as Danish meters
+    may send it, with made-up default values that agree with each other.
+
+    The power of each phase is about voltage times current times power factor, and
+    the energy of the phases adds up to the total.
+    """
+    pf_l1, pf_l2, pf_l3, pf_total = power_factors
+    value = frames.double_long_unsigned
+    pairs = [
+        ("1.1.1.8.0.255", value(sum(import_energies))),
+        ("1.1.2.8.0.255", value(sum(export_energies))),
+        ("1.1.3.8.0.255", value(300000)),
+        ("1.1.4.8.0.255", value(2000000)),
+        ("1.1.0.0.1.255", value(12345678)),
+        ("1.1.1.7.0.255", value(1107)),
+        ("1.1.2.7.0.255", value(0)),
+        ("1.1.3.7.0.255", value(0)),
+        ("1.1.4.7.0.255", value(700)),
+        ("0.1.1.0.0.255", b"\x09" + frames.date_time()),
+        ("1.1.32.7.0.255", frames.long_unsigned(230)),
+        ("1.1.52.7.0.255", frames.long_unsigned(231)),
+        ("1.1.72.7.0.255", frames.long_unsigned(229)),
+        ("1.1.31.7.0.255", value(52)),
+        ("1.1.51.7.0.255", value(210)),
+        ("1.1.71.7.0.255", value(340)),
+        ("1.1.21.7.0.255", value(36)),
+        ("1.1.41.7.0.255", value(417)),
+        ("1.1.61.7.0.255", value(654)),
+        ("1.1.33.7.0.255", frames.long_unsigned(pf_l1)),
+        ("1.1.53.7.0.255", frames.long_unsigned(pf_l2)),
+        ("1.1.73.7.0.255", frames.long_unsigned(pf_l3)),
+        ("1.1.13.7.0.255", frames.long_unsigned(pf_total)),
+        ("1.1.22.7.0.255", value(0)),
+        ("1.1.42.7.0.255", value(0)),
+        ("1.1.62.7.0.255", value(0)),
+        ("1.1.22.8.0.255", value(export_energies[0])),
+        ("1.1.42.8.0.255", value(export_energies[1])),
+        ("1.1.62.8.0.255", value(export_energies[2])),
+        ("1.1.21.8.0.255", value(import_energies[0])),
+        ("1.1.41.8.0.255", value(import_energies[1])),
+        ("1.1.61.8.0.255", value(import_energies[2])),
+    ]
+    return kamstrup_list(*(frames.obis(code) + data for code, data in pairs))
+
+
+def test_dlms_push_1_has_the_power_factors() -> None:
+    """Taken as hundredths: then voltage times current times power factor gives the
+    power of the phase, as in Danish samples.
+    """
+    decoded = kamstrup.decode_frame_content(_dlms_push_1())
+
+    assert decoded[obis_map.FIELD_POWER_FACTOR_L1] == 0.3
+    assert decoded[obis_map.FIELD_POWER_FACTOR_L2] == 0.86
+    assert decoded[obis_map.FIELD_POWER_FACTOR_L3] == 0.84
+    assert decoded[obis_map.FIELD_POWER_FACTOR] == 0.83
+
+    # The power of a phase is voltage times current times power factor
+    voltage, current = decoded["voltage_l1"], decoded["current_l1"]
+    power_factor = decoded[obis_map.FIELD_POWER_FACTOR_L1]
+    assert isinstance(voltage, int)
+    assert isinstance(current, float)
+    assert isinstance(power_factor, float)
+    power = voltage * current * power_factor
+    assert power == pytest.approx(decoded["active_power_import_l1"], rel=0.05)
+
+
+def test_dlms_push_1_has_the_energy_of_each_phase_as_the_total() -> None:
+    """The phases add up to the total, so they get its scaler."""
+    decoded = kamstrup.decode_frame_content(_dlms_push_1())
+
+    phases_import: list[object] = [
+        decoded[obis_map.FIELD_ACTIVE_POWER_IMPORT_TOTAL_L1],
+        decoded[obis_map.FIELD_ACTIVE_POWER_IMPORT_TOTAL_L2],
+        decoded[obis_map.FIELD_ACTIVE_POWER_IMPORT_TOTAL_L3],
+    ]
+    phases_export: list[object] = [
+        decoded[obis_map.FIELD_ACTIVE_POWER_EXPORT_TOTAL_L1],
+        decoded[obis_map.FIELD_ACTIVE_POWER_EXPORT_TOTAL_L2],
+        decoded[obis_map.FIELD_ACTIVE_POWER_EXPORT_TOTAL_L3],
+    ]
+    assert phases_import == [12000000, 24000000, 36000000]
+    assert phases_export == [5000, 10000, 20000]
+    assert all(type(energy) is int for energy in phases_import + phases_export)
+    assert (
+        decoded[obis_map.FIELD_ACTIVE_POWER_IMPORT_TOTAL]
+        == 12000000 + 24000000 + 36000000
+    )
+    assert decoded[obis_map.FIELD_ACTIVE_POWER_EXPORT_TOTAL] == 5000 + 10000 + 20000
+
+
+def test_dlms_push_1_has_no_values_without_a_field_name_but_the_meter_number() -> None:
+    """Meter number 1 can be programmed again (Kamstrup 55121424, 2.4), so it
+    is not taken for the meter id.
+    """
+    decoded = kamstrup.decode_frame_content(_dlms_push_1())
+
+    unnamed = {key for key in decoded if key[0].isdigit()}
+    assert unnamed == {"0.0.1"}
+    assert decoded["0.0.1"] == 12345678
+    assert obis_map.FIELD_METER_ID not in decoded
+
+
+@pytest.mark.parametrize("meter_type", [DIRECT_METER, CT_METER])
+def test_kamstrup_power_factor_and_phase_energy_scale_alike_for_ct_meters(
+    meter_type: str,
+) -> None:
+    decoded = kamstrup.decode_frame_content(
+        KAMSTRUP_HEADER
+        + kamstrup_body(
+            meter_type,
+            frames.obis("1.1.13.7.0.255") + frames.long_unsigned(83),
+            frames.obis("1.1.21.8.0.255") + frames.double_long_unsigned(7745250),
+        )
+    )
+
+    assert decoded[obis_map.FIELD_POWER_FACTOR] == 0.83
+    energy = decoded[obis_map.FIELD_ACTIVE_POWER_IMPORT_TOTAL_L1]
     assert energy == 77452500
     assert type(energy) is int

@@ -977,6 +977,12 @@ LINES_LEFT_OUT = [
         pytest.param(f"1-0:32.7.0({value})", "Not a number", WARNING, id=value)
         for value in ("nan*V", "inf*A", "1e999*var", "-inf*varh")
     ),
+    *(
+        pytest.param(
+            f"1-0:13.7.0({value})", "Not a number", WARNING, id=f"power factor {value}"
+        )
+        for value in ("nan", "inf", "1e999", "", "high", "0,9")
+    ),
     pytest.param(
         "0-0:1.0.0(11.01.2024 09:35)",
         "Not a P1 time",
@@ -1271,3 +1277,78 @@ def test_meter_time_in_another_form_or_that_does_not_exist_is_left_out(
         "0-0:1.0.0" in r.getMessage() and reason in r.getMessage()
         for r in caplog.records
     )
+
+
+def test_p1_power_factors_have_field_names() -> None:
+    """As P1 meters send them, with decimals and no unit."""
+    readout = (
+        b"/ISk5\\2MT382-1000\r\n\r\n"
+        b"1-0:1.8.0(00001234.567*kWh)\r\n"
+        b"1-0:13.7.0(0.992)\r\n"
+        b"1-0:33.7.0(0.781)\r\n"
+        b"1-0:53.7.0(0.989)\r\n"
+        b"1-0:73.7.0(0.646)\r\n"
+        b"!"
+    )
+
+    decoded = decode_p1_readout(DataReadout(readout))
+
+    assert decoded["power_factor"] == 0.992
+    assert decoded["power_factor_l1"] == 0.781
+    assert decoded["power_factor_l2"] == 0.989
+    assert decoded["power_factor_l3"] == 0.646
+
+
+def test_p1_phase_energy_has_field_names_in_wh() -> None:
+    """The names are written out: integrations make their sensors from them."""
+    readout = (
+        b"/ISk5\\2MT382-1000\r\n\r\n"
+        b"1-0:21.8.0(00000123.456*kWh)\r\n"
+        b"1-0:41.8.0(00000002.000*kWh)\r\n"
+        b"1-0:61.8.0(00000003.000*kWh)\r\n"
+        b"1-0:22.8.0(00000004.000*kWh)\r\n"
+        b"1-0:42.8.0(00000005.000*kWh)\r\n"
+        b"1-0:62.8.0(00000001.000*kWh)\r\n"
+        b"!"
+    )
+
+    decoded = decode_p1_readout(DataReadout(readout))
+
+    assert {k: v for k, v in decoded.items() if "total" in k} == {
+        "active_power_import_total_l1": 123456,
+        "active_power_import_total_l2": 2000,
+        "active_power_import_total_l3": 3000,
+        "active_power_export_total_l1": 4000,
+        "active_power_export_total_l2": 5000,
+        "active_power_export_total_l3": 1000,
+    }
+    assert all(type(v) is int for k, v in decoded.items() if "total" in k)
+
+
+def test_p1_power_factor_with_a_unit_it_does_not_know_is_kept_as_text() -> None:
+    """Only a power factor without a unit is taken for a number."""
+    readout = b"/ISk5\\2MT382-1000\r\n\r\n1-0:13.7.0(99.2*%)\r\n1-0:33.7.0(0.5)\r\n!"
+
+    decoded = decode_p1_readout(DataReadout(readout))
+
+    assert decoded["power_factor"] == "99.2"
+    assert decoded["power_factor_l1"] == 0.5
+
+
+@pytest.mark.parametrize("unit", ["kWh", "V"])
+def test_p1_power_factor_with_a_unit_of_another_kind_is_kept_as_text(unit: str) -> None:
+    """A power factor in kWh would else be scaled to 2000."""
+    readout = f"/ISk5\\2MT382-1000\r\n\r\n1-0:13.7.0(2*{unit})\r\n!".encode()
+
+    decoded = decode_p1_readout(DataReadout(readout))
+
+    assert decoded["power_factor"] == "2"
+
+
+def test_p1_whole_power_factor_is_a_float() -> None:
+    readout = b"/ISk5\\2MT382-1000\r\n\r\n1-0:13.7.0(1.000)\r\n!"
+
+    decoded = decode_p1_readout(DataReadout(readout))
+
+    assert decoded["power_factor"] == 1.0
+    assert type(decoded["power_factor"]) is float

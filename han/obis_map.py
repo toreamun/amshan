@@ -8,11 +8,17 @@ __all__ = [
     "FIELD_ACTIVE_POWER_EXPORT_L2",
     "FIELD_ACTIVE_POWER_EXPORT_L3",
     "FIELD_ACTIVE_POWER_EXPORT_TOTAL",
+    "FIELD_ACTIVE_POWER_EXPORT_TOTAL_L1",
+    "FIELD_ACTIVE_POWER_EXPORT_TOTAL_L2",
+    "FIELD_ACTIVE_POWER_EXPORT_TOTAL_L3",
     "FIELD_ACTIVE_POWER_IMPORT",
     "FIELD_ACTIVE_POWER_IMPORT_L1",
     "FIELD_ACTIVE_POWER_IMPORT_L2",
     "FIELD_ACTIVE_POWER_IMPORT_L3",
     "FIELD_ACTIVE_POWER_IMPORT_TOTAL",
+    "FIELD_ACTIVE_POWER_IMPORT_TOTAL_L1",
+    "FIELD_ACTIVE_POWER_IMPORT_TOTAL_L2",
+    "FIELD_ACTIVE_POWER_IMPORT_TOTAL_L3",
     "FIELD_CURRENT_L1",
     "FIELD_CURRENT_L2",
     "FIELD_CURRENT_L3",
@@ -78,6 +84,15 @@ FIELD_ACTIVE_POWER_IMPORT_TOTAL = "active_power_import_total"
 FIELD_ACTIVE_POWER_EXPORT_TOTAL = "active_power_export_total"
 FIELD_REACTIVE_POWER_IMPORT_TOTAL = "reactive_power_import_total"
 FIELD_REACTIVE_POWER_EXPORT_TOTAL = "reactive_power_export_total"
+
+# The active energy of each phase, in Wh. As for the totals above, the names say
+# "power" for energy. Kamstrup "DLMS push 1" sends them.
+FIELD_ACTIVE_POWER_IMPORT_TOTAL_L1 = "active_power_import_total_l1"
+FIELD_ACTIVE_POWER_IMPORT_TOTAL_L2 = "active_power_import_total_l2"
+FIELD_ACTIVE_POWER_IMPORT_TOTAL_L3 = "active_power_import_total_l3"
+FIELD_ACTIVE_POWER_EXPORT_TOTAL_L1 = "active_power_export_total_l1"
+FIELD_ACTIVE_POWER_EXPORT_TOTAL_L2 = "active_power_export_total_l2"
+FIELD_ACTIVE_POWER_EXPORT_TOTAL_L3 = "active_power_export_total_l3"
 FIELD_POWER_FACTOR = "power_factor"
 FIELD_POWER_FACTOR_L1 = "power_factor_l1"
 FIELD_POWER_FACTOR_L2 = "power_factor_l2"
@@ -114,6 +129,16 @@ name_obis_map: dict[str, list[str]] = {
     FIELD_ACTIVE_POWER_EXPORT_TOTAL: ["2.8.0"],
     FIELD_REACTIVE_POWER_IMPORT_TOTAL: ["3.8.0"],
     FIELD_REACTIVE_POWER_EXPORT_TOTAL: ["4.8.0"],
+    FIELD_ACTIVE_POWER_IMPORT_TOTAL_L1: ["21.8.0"],
+    FIELD_ACTIVE_POWER_IMPORT_TOTAL_L2: ["41.8.0"],
+    FIELD_ACTIVE_POWER_IMPORT_TOTAL_L3: ["61.8.0"],
+    FIELD_ACTIVE_POWER_EXPORT_TOTAL_L1: ["22.8.0"],
+    FIELD_ACTIVE_POWER_EXPORT_TOTAL_L2: ["42.8.0"],
+    FIELD_ACTIVE_POWER_EXPORT_TOTAL_L3: ["62.8.0"],
+    FIELD_POWER_FACTOR: ["13.7.0"],
+    FIELD_POWER_FACTOR_L1: ["33.7.0"],
+    FIELD_POWER_FACTOR_L2: ["53.7.0"],
+    FIELD_POWER_FACTOR_L3: ["73.7.0"],
 }
 
 obis_name_map: dict[str, str] = {}
