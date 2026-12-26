@@ -60,6 +60,72 @@ def general_glo_ciphering() -> bytes:
     return b"\xdb" + system_title + bytes([len(content)]) + content
 
 
+# Made-up keys and system title for ciphered test messages
+ENCRYPTION_KEY = bytes.fromhex("000102030405060708090a0b0c0d0e0f")
+AUTHENTICATION_KEY = bytes.fromhex("d0d1d2d3d4d5d6d7d8d9dadbdcdddedf")
+SYSTEM_TITLE = b"KAM\x00\x00\x00\x00\x01"
+
+
+def axdr_length(length: int) -> bytes:
+    """Encode a length as A-XDR: one octet below 128, else 0x80 + the octet count."""
+    if length < 0x80:
+        return bytes([length])
+    octets = length.to_bytes((length.bit_length() + 7) // 8, "big")
+    return bytes([0x80 | len(octets)]) + octets
+
+
+def ciphered(
+    apdu: bytes,
+    *,
+    security_control: int = 0x30,
+    encryption_key: bytes = ENCRYPTION_KEY,
+    authentication_key: bytes = AUTHENTICATION_KEY,
+    system_title: bytes = SYSTEM_TITLE,
+    invocation_counter: int = 1,
+) -> bytes:
+    """Protect an APDU as a general-glo-ciphering APDU (tag 0xDB), without LLC.
+
+    Built with AESGCM and AES-CTR of cryptography directly (Green Book Ed. 11,
+    9.2.7.2.4): the initialization vector is the system title and the invocation
+    counter; an authenticated APDU has the first 12 octets of the GCM tag, over the
+    security control octet and the authentication key, and for an APDU that is only
+    authenticated also the APDU. Only encrypted is GCM without tag, which is CTR from
+    counter 2.
+    """
+    from cryptography.hazmat.primitives.ciphers import (  # noqa: PLC0415
+        Cipher,
+        algorithms,
+        modes,
+    )
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM  # noqa: PLC0415
+
+    counter = invocation_counter.to_bytes(4, "big")
+    iv = system_title + counter
+    sc = bytes([security_control])
+    authenticated = bool(security_control & 0x10)
+    encrypted = bool(security_control & 0x20)
+    if encrypted and authenticated:
+        sealed = AESGCM(encryption_key).encrypt(iv, apdu, sc + authentication_key)
+        body = sealed[:-16] + sealed[-16:-4]
+    elif encrypted:
+        cipher = Cipher(algorithms.AES(encryption_key), modes.CTR(iv + b"\0\0\0\2"))
+        encryptor = cipher.encryptor()
+        body = encryptor.update(apdu) + encryptor.finalize()
+    elif authenticated:
+        aad = sc + authentication_key + apdu
+        body = apdu + AESGCM(encryption_key).encrypt(iv, b"", aad)[:12]
+    else:
+        body = apdu
+    content = sc + counter + body
+    return (
+        b"\xdb"
+        + bytes([len(system_title)])
+        + system_title
+        + axdr_length(len(content))
+        + content
+    )
+
+
 def obis(code: str) -> bytes:
     """Encode an OBIS code 'a.b.c.d.e.f' as COSEM octet-string."""
     return b"\x09\x06" + bytes(int(x) for x in code.split("."))
