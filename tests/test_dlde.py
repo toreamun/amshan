@@ -810,15 +810,11 @@ print(outcome[0])
 
 
 @pytest.mark.parametrize(
-    ("line", "outcome"),
-    [
-        ("1-0:1.7.0(01.000*kW) ", "parsed"),
-        ("1-0:1.7.0(01.0", "rejected"),
-        ("1-0:1.7.0(01.000*kW)x", "rejected"),
-    ],
+    "line",
+    ["1-0:1.7.0(01.000*kW) ", "1-0:1.7.0(01.0", "1-0:1.7.0(01.000*kW)x"],
     ids=["trailing-space", "no-close", "trailing-text"],
 )
-def test_parse_line_with_trailing_text_terminates(line: str, outcome: str) -> None:
+def test_parse_line_with_trailing_text_terminates(line: str) -> None:
     # Run in a subprocess with a memory limit: the endless loop grows memory without
     # bound and cannot be interrupted.
     # The parse timeout starts after imports, so slow interpreter startup does not matter.
@@ -830,7 +826,7 @@ def test_parse_line_with_trailing_text_terminates(line: str, outcome: str) -> No
     )
 
     assert result.returncode == 0, result.stderr.decode()
-    assert result.stdout.decode().strip() == outcome
+    assert result.stdout.decode().strip() == "parsed"
 
 
 @pytest.mark.parametrize(
@@ -838,13 +834,16 @@ def test_parse_line_with_trailing_text_terminates(line: str, outcome: str) -> No
     ["1-0:1.7.0(01.000*kW)x)", "1-0:0.2.0((XY01))"],
     ids=["text-then-close", "nested-parentheses"],
 )
-def test_decode_line_ending_in_extra_close_does_not_raise(line: str) -> None:
+def test_decode_line_ending_in_extra_close_keeps_the_other_lines(line: str) -> None:
     # A meter type in Sweden sends nested parentheses in every readout (the value here
     # is made up). The readout has a correct CRC and is valid.
     readout = DataReadout(frames.p1_readout("LGF5E360", ["1-0:1.7.0(00.500*kW)", line]))
     assert readout.is_valid
 
-    assert AutoDecoder().decode_message(readout) is None
+    decoded = AutoDecoder().decode_message(readout)
+
+    assert decoded is not None
+    assert decoded["active_power_import"] == 500
 
 
 def test_parse_strips_whitespace_and_skips_lines_without_address_or_value() -> None:
@@ -996,6 +995,14 @@ LINES_LEFT_OUT = [
     pytest.param(
         "1-0:1.6.0(250903174500S)(02.398*kW)", "2 values", DEBUG, id="several values"
     ),
+    # Lines that cannot be split into address and values (a Belgian meter sends the
+    # line with two unit separators)
+    pytest.param(
+        "1-1:31.4.0(100.0*A,-100.0*A)", "separators", DEBUG, id="two unit separators"
+    ),
+    pytest.param("1-0:1.7.0(00.5*k*W)", "separators", WARNING, id="known field, two *"),
+    pytest.param("1-0:99.9.9(abc", "Missing ')'", DEBUG, id="no close"),
+    pytest.param("1-0:99.9.9(1)x", "Text after", DEBUG, id="text after the value"),
 ]
 
 
@@ -1171,9 +1178,6 @@ def test_reader_limit_is_16383_bytes(length: int, kept: bool) -> None:
     assert read == ([readout, next_readout] if kept else [next_readout])
 
 
-@pytest.mark.xfail(
-    raises=ValueError, strict=True, reason="a value with two '*' rejects the readout"
-)
 def test_text_value_with_several_unit_separators_does_not_reject_the_readout() -> None:
     decoded = dlde.decode_p1_readout_content(
         b"0-0:96.13.0(a*b*c)\r\n1-0:2.7.0(00.500*kW)\r\n"
@@ -1393,3 +1397,34 @@ def test_line_starting_like_an_identification_line_starts_a_new_readout() -> Non
 
     assert [r.identification_line.manufacturer_id for r in readouts] == ["abc"]
 
+
+def test_line_with_several_data_sets_is_left_out_as_a_whole() -> None:
+    decoded = dlde.decode_p1_readout_content(
+        b"1-0:1.8.0(000001.000*kWh)1-0:1.7.0(0.5*k*W)\r\n1-0:2.7.0(00.500*kW)\r\n"
+    )
+
+    assert decoded == {"active_power_export": 500}
+
+
+def test_content_with_only_lines_that_cannot_be_split() -> None:
+    content = b"1-0:1.7.0(1*kW\r\n1-0:2.7.0(1*k*W)\r\n"
+
+    assert dlde.parse_p1_readout_content(content) == []
+    with pytest.raises(ValueError, match="no values"):
+        dlde.decode_p1_readout_content(content)
+    decoded = AutoDecoder().decode_message(
+        DataReadout(frames.p1_readout("Ene5T211", content.decode().splitlines()))
+    )
+    assert decoded == {"meter_manufacturer_id": "Ene", "meter_type_id": "T211"}
+
+
+def test_line_that_cannot_be_split_is_logged_escaped(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.DEBUG, logger="han.dlde"):
+        dlde.decode_p1_readout_content(
+            b"1-0:99.9.9(1)\x1b[2J\r\n1-0:2.7.0(00.500*kW)\r\n"
+        )
+
+    assert not any("\x1b" in r.getMessage() for r in caplog.records)
+    assert any("\\x1b" in r.getMessage() for r in caplog.records)
