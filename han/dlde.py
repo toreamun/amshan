@@ -27,12 +27,10 @@ Only data lines with exactly one value are decoded. A data line the decoder cann
 is left out and logged, so the other values of the readout are kept. It may be a value
 that is not valid (a value with a known unit or a power factor that is not a number,
 or is too large for a float), or a format the decoder does not know (several values,
-an address that is not an OBIS code such as F.F, or a time in a form the decoder does
-not know). A line
-of a known field is logged as a warning the first time for that field, any other line
-at debug level. A line that cannot be split into address and values (a missing ")",
-text after the last value, or a value with more than one "*") still rejects the
-readout.
+an address that is not an OBIS code such as F.F, a time in a form the decoder does
+not know, or a line that cannot be split into address and values: a missing ")", text
+after the last value, or a value with more than one "*"). A line of a known field is
+logged as a warning the first time for that field, any other line at debug level.
 
 Values are keyed by the groups C.D.E of their OBIS code, so of several lines with the
 same key, such as the lines of M-Bus devices in DSMR, the last is kept. When no line
@@ -139,31 +137,45 @@ class DataSet:
 
     @classmethod
     def parse_data_block(cls, data: str) -> list[DataSet]:
-        """Parse data set line into list of data set."""
+        """Parse data set lines into a list of data sets.
 
+        A line without address or value is skipped. A line that cannot be split into
+        address and values is left out and logged, so that the other lines are kept.
+        """
         items: list[DataSet] = []
         for data_line in data.splitlines():
             line = data_line.strip()
-            pos = 0
-            while pos < len(line):
-                address_end = line.find("(", pos)
-                if pos == 0 and address_end <= 0:
-                    break  # no address or no value: the line is skipped, as before
-                if address_end == -1:
-                    msg = f"Text after the last value in data line: {line!r}"
-                    raise ValueError(msg)
-                address = line[pos:address_end]
-                values: list[DataSetValue] = []
-                pos = address_end
-                while pos < len(line) and line[pos] == "(":
-                    value_end = line.find(")", pos)
-                    if value_end == -1:
-                        msg = f"Missing ')' in data line: {line!r}"
-                        raise ValueError(msg)
-                    values.append(DataSetValue.parse(line[pos + 1 : value_end]))
-                    pos = value_end + 1
-                items.append(cls(address, values))
+            try:
+                items.extend(cls._parse_line(line))
+            except ValueError as ex:
+                address = line.partition("(")[0]
+                _log_left_out(_field_of_address(address), repr(line), ex)
 
+        return items
+
+    @classmethod
+    def _parse_line(cls, line: str) -> list[DataSet]:
+        """Parse one data line, or raise ValueError when it cannot be split."""
+        items: list[DataSet] = []
+        pos = 0
+        while pos < len(line):
+            address_end = line.find("(", pos)
+            if pos == 0 and address_end <= 0:
+                break  # no address or no value: the line is skipped, as before
+            if address_end == -1:
+                msg = f"Text after the last value in data line: {line!r}"
+                raise ValueError(msg)
+            address = line[pos:address_end]
+            values: list[DataSetValue] = []
+            pos = address_end
+            while pos < len(line) and line[pos] == "(":
+                value_end = line.find(")", pos)
+                if value_end == -1:
+                    msg = f"Missing ')' in data line: {line!r}"
+                    raise ValueError(msg)
+                values.append(DataSetValue.parse(line[pos + 1 : value_end]))
+                pos = value_end + 1
+            items.append(cls(address, values))
         return items
 
 
@@ -455,7 +467,12 @@ def parse_p1_readout(
 def parse_p1_readout_content(
     content: bytes,
 ) -> list[DataSet]:
-    """Parse data readout content."""
+    """Parse data readout content.
+
+    A line without address or value is skipped, and one that cannot be split into
+    address and values is left out and logged. Raise ValueError when the content is
+    not ASCII.
+    """
     if not content.isascii():
         raise ValueError("Readout must be ascii.")
     return DataSet.parse_data_block(content.decode("ascii"))
@@ -502,25 +519,32 @@ _fields_warned: set[str] = set()
 
 
 def _log_line_left_out(item: DataSet, reason: ValueError) -> None:
+    """Log a line that is split but cannot be read, as _log_left_out."""
+    field = _field_of_address(item.address) if len(item.values) == 1 else None
+    _log_left_out(field, item, reason)
+
+
+def _field_of_address(address: str) -> str | None:
+    """Return the name of the field of an OBIS address, or None."""
+    try:
+        return obis_map.obis_name_map.get(Obis.from_string(address).to_group_cde_str())
+    except ValueError:
+        return None
+
+
+def _log_left_out(field: str | None, line: object, reason: ValueError) -> None:
     """Log a line that cannot be read.
 
     A line of a known field, such as the active power, is a warning the first time for
     that field, then at debug level, so that a value that is never read is seen; other
-    lines (several values, an unknown or invalid address) are at debug level.
+    lines (several values, an unknown or invalid address) are at debug level. The line
+    is formatted only when the record is written.
     """
-    field = None
-    if len(item.values) == 1:
-        try:
-            field = obis_map.obis_name_map.get(
-                Obis.from_string(item.address).to_group_cde_str()
-            )
-        except ValueError:
-            field = None
     if field is not None and field not in _fields_warned:
         _fields_warned.add(field)
-        _LOGGER.warning("P1 field %s not read from line %s: %s", field, item, reason)
+        _LOGGER.warning("P1 field %s not read from line %s: %s", field, line, reason)
     else:
-        _LOGGER.debug("P1 line %s not decoded: %s", item, reason)
+        _LOGGER.debug("P1 line %s not decoded: %s", line, reason)
 
 
 # Fields whose values have no unit but are numbers, as 1-0:13.7.0(0.992); other values
@@ -616,8 +640,8 @@ def decode_p1_readout_content(
     """Decode P1 readout content into dictionary.
 
     Raise ValueError when no data line with exactly one value can be read (lines with
-    several values, such as the power failure log, are not decoded), when a data line
-    cannot be split into address and values, or when the content is not ASCII.
+    several values, such as the power failure log, are not decoded), or when the
+    content is not ASCII.
     """
     decoded = _decode_parsed(parse_p1_readout_content(content))
     if not decoded:
