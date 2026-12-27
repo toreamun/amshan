@@ -1352,3 +1352,44 @@ def test_p1_whole_power_factor_is_a_float() -> None:
 
     assert decoded["power_factor"] == 1.0
     assert type(decoded["power_factor"]) is float
+
+
+@pytest.mark.parametrize(
+    "ident",
+    ["Ene5\\XS210 ESMR 5.0", "Ene5\\T210-D ESMR5.0", "ene5T211"],
+    ids=["xs210", "t210-d", "all-lowercase"],
+)
+def test_reader_reads_readout_with_lowercase_manufacturer_letters(ident: str) -> None:
+    # Meters of a Dutch grid operator send "/Ene5\..." as identification line.
+    readouts = ModeDReader().read(frames.p1_readout(ident, ["1-0:1.7.0(00.500*kW)"]))
+
+    assert len(readouts) == 1
+    assert readouts[0].is_valid
+    assert readouts[0].identification_line.manufacturer_id == ident[:3]
+    assert AutoDecoder().decode_message(readouts[0]) == {
+        "active_power_import": 500,
+        "meter_manufacturer_id": ident[:3],
+        "meter_type_id": readouts[0].identification_line.identification,
+    }
+
+
+def test_reader_starts_again_at_lowercase_identification_line_in_a_readout() -> None:
+    # The identification line of a readout whose end was lost, then a readout of a
+    # meter that sends lower case letters: the reader matches the line at its start.
+    unfinished = b"/LGF5E360\r\n\r\n1-0:1.7.0(00.100*kW)\r\n"
+    readout = frames.p1_readout("Ene5\\XS210 ESMR 5.0", ["1-0:1.7.0(00.500*kW)"])
+
+    (read,) = ModeDReader().read(unfinished + readout)
+
+    assert read.as_bytes == readout
+
+
+def test_line_starting_like_an_identification_line_starts_a_new_readout() -> None:
+    # A data line starts with an address, so a line like "/abc5" is taken as the
+    # identification line of a new readout, as "/ABC5" was before.
+    readouts = ModeDReader().read(
+        b"/LGF5E360\r\n\r\n1-0:1.7.0(00.500*kW)\r\n/abc5\r\n!\r\n"
+    )
+
+    assert [r.identification_line.manufacturer_id for r in readouts] == ["abc"]
+

@@ -87,9 +87,11 @@ _MAX_BUFFER_LENGTH = 16383
 
 # Identification line: "/", the manufacturer's three letter FLAG ID, a digit (5 in
 # DSMR P1 4.2.2, 5.2), optional backslash sequences, and up to 16 characters chosen
-# by the manufacturer. Example from DSMR P1 4.2.2, 5.13: "/ISk5\2MT382-1000".
+# by the manufacturer. Example from DSMR P1 4.2.2, 5.13: "/ISk5\2MT382-1000". The
+# letters of the FLAG ID may be lower case: meters of a Dutch grid operator send
+# "/Ene5\XS210 ESMR 5.0".
 _ident_pattern: Pattern[str] = regex_compile(
-    r"\/(?P<MANID>[A-Z][A-Z][a-zA-Z])(?P<BAUDID>\d)((\\\w)*)(?P<ID>[ -~]{1,16})?(\r\n)?$"
+    r"\/(?P<MANID>[a-zA-Z]{3})(?P<BAUDID>\d)((\\\w)*)(?P<ID>[ -~]{1,16})?(\r\n)?$"
 )
 # The same pattern for the reader, which searches lines of bytes.
 _ident_line_pattern: Pattern[bytes] = regex_compile(_ident_pattern.pattern.encode())
