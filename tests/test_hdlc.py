@@ -11,7 +11,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from han import hdlc
-from han.fastframecheck import FastFrameCheckSequence16
+from han.fastframecheck import FastFrameCheckSequence16, crc16_x25
 from tests import frames
 
 FLAG_SEQUENCE = "7e"
@@ -1286,6 +1286,17 @@ def test_fcs_matches_the_crc_catalogue() -> None:
 
     assert fcs == 0x906E
     assert check.is_good
+
+
+def test_crc16_x25_matches_the_crc_catalogue() -> None:
+    """The same algorithm under the name of CRC-16/X-25, for P1 readouts."""
+    assert crc16_x25(b"123456789") == 0x906E
+
+
+def test_fcs_of_a_part_of_the_data_is_the_crc16_x25_of_that_part() -> None:
+    data = b"xx123456789yy"
+
+    assert FastFrameCheckSequence16.compute_checksum(data, 2, 9) == 0x906E
 
 
 def test_is_valid_of_invalid_frame_does_not_log(

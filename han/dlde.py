@@ -13,7 +13,9 @@ DSMR bases the protocol on protocol mode D in IEC 62056-21 (DSMR P1 4.2.2, 5), a
 documents its exceptions: for example the transfer speed does not conform to mode D
 (5.1), and the end line has a CRC (5.2). Meters do not all send exactly the same
 format, so the reader and decoder are lenient: a readout without CRC is accepted,
-and data lines without address or value are skipped.
+the CRC may be CRC-16/X-25 written low byte first instead of the CRC-16/ARC of
+DSMR (Elgama GAMA 350 meters of a Polish grid operator), and data lines without
+address or value are skipped.
 
 A value with a known unit (in any case, and with spaces around it) is decoded as a
 number in W, Wh, VA, VAh, var, varh, V or A: a value in kW, kWh, kVA, kVAh, kvar or
@@ -54,6 +56,7 @@ from typing import cast
 
 from han import obis_map
 from han.common import MeterMessageBase, MeterMessageType, MeterReaderBase
+from han.fastframecheck import crc16_x25
 from han.obis import Obis
 
 __all__ = [
@@ -230,7 +233,8 @@ class DataReadout(MeterMessageBase):
 
         self._data_pos = self._readout.find(LF_CHARACTER) + 1
 
-        self._calculated_crc = self._calculate_crc16()
+        self._calculated_crc = self._calculate_crc16_arc()
+        self._calculated_crc_x25 = self._calculate_crc16_x25()
         self._ident: Ident | None = None
 
     def __len__(self) -> int:
@@ -249,7 +253,7 @@ class DataReadout(MeterMessageBase):
 
         It must be ASCII, its identification and end lines must parse, and its CRC
         must match the end line when the end line has one (a readout without CRC is
-        valid).
+        valid). The CRC may be CRC-16/ARC or CRC-16/X-25 low byte first.
         """
         return self._invalid_reason() is None
 
@@ -262,8 +266,15 @@ class DataReadout(MeterMessageBase):
             self._ident = self.identification_line
         except ValueError as ex:
             return f"bad identification or end line: {ex}"
-        if expected_checksum is not None and self._calculated_crc != expected_checksum:
-            return f"CRC is {self._calculated_crc:04X}, end line has {expected_checksum:04X}"
+        if expected_checksum is not None and expected_checksum not in (
+            self._calculated_crc,
+            self._calculated_crc_x25,
+        ):
+            return (
+                f"CRC-16/ARC is {self._calculated_crc:04X} and CRC-16/X-25 low byte "
+                f"first is {self._calculated_crc_x25:04X}, end line has "
+                f"{expected_checksum:04X}"
+            )
         return None
 
     @property
@@ -315,7 +326,7 @@ class DataReadout(MeterMessageBase):
         """Return the “official” string representation."""
         return str(self)
 
-    def _calculate_crc16(self) -> int:
+    def _calculate_crc16_arc(self) -> int:
         # CRC16 over the readout from "/" up to and including "!", least significant
         # bit first and without XOR in or out (DSMR P1 4.2.2, 5.2). This is the
         # algorithm known as CRC-16/ARC.
@@ -330,6 +341,13 @@ class DataReadout(MeterMessageBase):
                 else:
                     crc >>= 1
         return crc
+
+    def _calculate_crc16_x25(self) -> int:
+        # CRC-16/X-25 over the same bytes, as the end line shows it: low byte first.
+        # Elgama GAMA 350 meters of a Polish grid operator send it instead of
+        # CRC-16/ARC.
+        crc = crc16_x25(self._readout[0 : self._end_pos + 1])
+        return (crc & 0xFF) << 8 | crc >> 8
 
 
 class ModeDReader(MeterReaderBase[DataReadout]):

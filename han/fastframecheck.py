@@ -3,7 +3,9 @@ Compute or check the 16 bit frame check sequence (FCS) of HDLC frames.
 
 The table driven implementation is derived from RFC 1662, as in Green Book Ed. 9,
 8.5.2. The same FCS is used for the header check sequence (HCS). In the CRC
-catalogue the algorithm is called CRC-16/IBM-SDLC (also CRC-16/X-25).
+catalogue the algorithm is called CRC-16/IBM-SDLC (also CRC-16/X-25), and
+crc16_x25 computes it for other uses than HDLC, such as the end line of a P1
+readout.
 
 See docs/references.md for the documents referred to.
 """
@@ -12,6 +14,7 @@ from __future__ import annotations
 
 __all__ = [
     "FastFrameCheckSequence16",
+    "crc16_x25",
 ]
 
 
@@ -78,12 +81,19 @@ class FastFrameCheckSequence16:
     @staticmethod
     def compute_checksum(data: bytes, start: int, length: int) -> int:
         """Compute checksum of bytes."""
-        fcs = FastFrameCheckSequence16.INIT_FCS_16
+        return crc16_x25(memoryview(data)[start : start + length])
 
-        for i in range(start, start + length):
-            index = (fcs ^ data[i]) & 0xFF
-            fcs = (fcs >> 8) ^ FastFrameCheckSequence16.fast_frame_check_crc_table[
-                index
-            ]
 
-        return fcs ^ 0xFFFF  # complement
+def crc16_x25(data: bytes | bytearray | memoryview) -> int:
+    """
+    Return the CRC-16/X-25 of data.
+
+    It is the FCS of HDLC (RFC 1662, C.2): reflected polynomial 0x1021, initial
+    value and final XOR 0xFFFF. The CRC is returned as a number; HDLC sends it
+    low byte first.
+    """
+    fcs = FastFrameCheckSequence16.INIT_FCS_16
+    table = FastFrameCheckSequence16.fast_frame_check_crc_table
+    for byte in data:
+        fcs = (fcs >> 8) ^ table[(fcs ^ byte) & 0xFF]
+    return fcs ^ 0xFFFF  # complement

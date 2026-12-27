@@ -242,6 +242,23 @@ def p1_readout(ident: str, lines: list[str]) -> bytes:
     return (body + f"{crc:04X}\r\n").encode("ascii")
 
 
+def p1_readout_x25(ident: str, lines: list[str]) -> bytes:
+    """Build a P1 readout ending with CRC-16/X-25, low byte first, as GAMA 350 sends."""
+    body = f"/{ident}\r\n\r\n" + "".join(f"{line}\r\n" for line in lines) + "!"
+    crc = crc16_x25(body.encode("ascii"))
+    return (body + f"{crc & 0xFF:02X}{crc >> 8:02X}\r\n").encode("ascii")
+
+
+def crc16_x25(data: bytes) -> int:
+    """CRC-16/X-25: reflected polynomial 0x1021, initial value and final XOR 0xFFFF."""
+    crc = 0xFFFF
+    for byte in data:
+        crc ^= byte
+        for _ in range(8):
+            crc = (crc >> 1) ^ 0x8408 if crc & 1 else crc >> 1
+    return crc ^ 0xFFFF
+
+
 def crc16_arc(data: bytes) -> int:
     """CRC-16/ARC used by P1 (IEC 62056-21 mode D) readouts."""
     crc = 0
