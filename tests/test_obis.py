@@ -7,7 +7,7 @@ from collections import Counter
 import pytest
 
 from han import obis
-from han.obis import OBIS_CODES, Obis, ObisUnit, _to_obis_tuple
+from han.obis import OBIS_CODES, Obis, ObisUnit, RegisterCategory, _to_obis_tuple
 from han.obis_map import (
     FIELD_METER_DATETIME,
     FIELD_METER_ID,
@@ -178,3 +178,24 @@ def test_unit_and_phase_of_obis_codes(
     (info,) = [x for x in OBIS_CODES if x.code.to_group_cde_str() == code]
 
     assert (info.unit, info.phase) == (unit, phase)
+
+
+@pytest.mark.parametrize(
+    ("code", "category", "unit"),
+    [
+        ("3.8.1", RegisterCategory.REACTIVE_ENERGY, ObisUnit.KVARH),
+        ("4.8.4", RegisterCategory.REACTIVE_ENERGY, ObisUnit.KVARH),
+        ("5.7.0", RegisterCategory.INSTANTANEOUS_POWER, ObisUnit.KVAR),
+        ("8.8.0", RegisterCategory.REACTIVE_ENERGY, ObisUnit.KVARH),
+        ("15.8.0", RegisterCategory.ACTIVE_ENERGY, ObisUnit.KWH),
+        ("9.7.0", RegisterCategory.INSTANTANEOUS_POWER, ObisUnit.KVA),
+        ("10.7.0", RegisterCategory.INSTANTANEOUS_POWER, ObisUnit.KVA),
+        ("1.4.0", RegisterCategory.CURRENT_PERIOD_DEMAND, ObisUnit.KW),
+    ],
+)
+def test_category_and_unit_of_p1_codes(
+    code: str, category: RegisterCategory, unit: ObisUnit
+) -> None:
+    (info,) = [x for x in OBIS_CODES if x.code.to_group_cde_str() == code]
+
+    assert (info.category, info.unit) == (category, unit)

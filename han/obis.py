@@ -288,6 +288,7 @@ class ObisUnit(Enum):
     KWH = "kWh"
     KVAR = "kvar"
     KVARH = "kvarh"
+    KVA = "kVA"
     AMPERE = "A"
     VOLT = "V"
     HERTZ = "Hz"
@@ -595,6 +596,126 @@ OBIS_CODES = [
         RegisterCategory.ACTIVE_ENERGY,
         "Negative active energy (A-) in tariff 4",
         ObisUnit.KWH,
+    ),
+    ObisInfo(
+        Obis.from_string("3.8.1"),
+        RegisterCategory.REACTIVE_ENERGY,
+        "Positive reactive energy (Q+) in tariff 1",
+        ObisUnit.KVARH,
+    ),
+    ObisInfo(
+        Obis.from_string("3.8.2"),
+        RegisterCategory.REACTIVE_ENERGY,
+        "Positive reactive energy (Q+) in tariff 2",
+        ObisUnit.KVARH,
+    ),
+    ObisInfo(
+        Obis.from_string("3.8.3"),
+        RegisterCategory.REACTIVE_ENERGY,
+        "Positive reactive energy (Q+) in tariff 3",
+        ObisUnit.KVARH,
+    ),
+    ObisInfo(
+        Obis.from_string("3.8.4"),
+        RegisterCategory.REACTIVE_ENERGY,
+        "Positive reactive energy (Q+) in tariff 4",
+        ObisUnit.KVARH,
+    ),
+    ObisInfo(
+        Obis.from_string("4.8.1"),
+        RegisterCategory.REACTIVE_ENERGY,
+        "Negative reactive energy (Q-) in tariff 1",
+        ObisUnit.KVARH,
+    ),
+    ObisInfo(
+        Obis.from_string("4.8.2"),
+        RegisterCategory.REACTIVE_ENERGY,
+        "Negative reactive energy (Q-) in tariff 2",
+        ObisUnit.KVARH,
+    ),
+    ObisInfo(
+        Obis.from_string("4.8.3"),
+        RegisterCategory.REACTIVE_ENERGY,
+        "Negative reactive energy (Q-) in tariff 3",
+        ObisUnit.KVARH,
+    ),
+    ObisInfo(
+        Obis.from_string("4.8.4"),
+        RegisterCategory.REACTIVE_ENERGY,
+        "Negative reactive energy (Q-) in tariff 4",
+        ObisUnit.KVARH,
+    ),
+    ObisInfo(
+        Obis.from_string("5.7.0"),
+        RegisterCategory.INSTANTANEOUS_POWER,
+        "Reactive instantaneous power in quadrant I (QI)",
+        ObisUnit.KVAR,
+    ),
+    ObisInfo(
+        Obis.from_string("6.7.0"),
+        RegisterCategory.INSTANTANEOUS_POWER,
+        "Reactive instantaneous power in quadrant II (QII)",
+        ObisUnit.KVAR,
+    ),
+    ObisInfo(
+        Obis.from_string("7.7.0"),
+        RegisterCategory.INSTANTANEOUS_POWER,
+        "Reactive instantaneous power in quadrant III (QIII)",
+        ObisUnit.KVAR,
+    ),
+    ObisInfo(
+        Obis.from_string("8.7.0"),
+        RegisterCategory.INSTANTANEOUS_POWER,
+        "Reactive instantaneous power in quadrant IV (QIV)",
+        ObisUnit.KVAR,
+    ),
+    ObisInfo(
+        Obis.from_string("5.8.0"),
+        RegisterCategory.REACTIVE_ENERGY,
+        "Reactive energy in quadrant I (QI) total",
+        ObisUnit.KVARH,
+    ),
+    ObisInfo(
+        Obis.from_string("6.8.0"),
+        RegisterCategory.REACTIVE_ENERGY,
+        "Reactive energy in quadrant II (QII) total",
+        ObisUnit.KVARH,
+    ),
+    ObisInfo(
+        Obis.from_string("7.8.0"),
+        RegisterCategory.REACTIVE_ENERGY,
+        "Reactive energy in quadrant III (QIII) total",
+        ObisUnit.KVARH,
+    ),
+    ObisInfo(
+        Obis.from_string("8.8.0"),
+        RegisterCategory.REACTIVE_ENERGY,
+        "Reactive energy in quadrant IV (QIV) total",
+        ObisUnit.KVARH,
+    ),
+    ObisInfo(
+        Obis.from_string("15.8.0"),
+        RegisterCategory.ACTIVE_ENERGY,
+        "Absolute active energy (|A+|+|A-|) total",
+        ObisUnit.KWH,
+    ),
+    ObisInfo(
+        Obis.from_string("9.7.0"),
+        RegisterCategory.INSTANTANEOUS_POWER,
+        "Positive apparent instantaneous power (S+)",
+        ObisUnit.KVA,
+    ),
+    ObisInfo(
+        Obis.from_string("10.7.0"),
+        RegisterCategory.INSTANTANEOUS_POWER,
+        "Negative apparent instantaneous power (S-)",
+        ObisUnit.KVA,
+    ),
+    ObisInfo(
+        Obis.from_string("1.4.0"),
+        RegisterCategory.CURRENT_PERIOD_DEMAND,
+        "Positive active demand (A+) in the current demand period",
+        ObisUnit.KW,
     ),
     ObisInfo(
         Obis.from_string("14.7.0"),
