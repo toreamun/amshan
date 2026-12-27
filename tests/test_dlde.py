@@ -892,9 +892,9 @@ def test_every_kilowatt_below_ten_with_three_decimals_is_whole_watts() -> None:
         ("1-0:1.7.0(000000274*W)", "active_power_import", 274),
         ("1-0:1.8.0(12345678.123*Wh)", "active_power_import_total", 12345678.123),
         ("1-0:1.7.0(1234.123*W)", "active_power_import", 1234.123),
-        ("1-0:9.7.0(1234.123*VA)", "9.7.0", 1234.123),
+        ("1-0:9.7.0(1234.123*VA)", "apparent_power_import", 1234.123),
         ("1-0:9.8.0(000001234*VAh)", "9.8.0", 1234),
-        ("1-0:9.7.0(0001.234*kVA)", "9.7.0", 1234),
+        ("1-0:9.7.0(0001.234*kVA)", "apparent_power_import", 1234),
         ("1-0:9.8.0(0001.234*kVAh)", "9.8.0", 1234),
     ],
 )
@@ -1695,3 +1695,41 @@ def test_frequency_without_hz_is_kept_as_text() -> None:
 
 def test_a_value_in_hz_is_a_float_under_any_code() -> None:
     assert _decoded_line("1-0:99.7.0(50*Hz)") == {"99.7.0": 50.0}
+
+
+@pytest.mark.parametrize(
+    ("line", "name", "expected"),
+    [
+        # Reactive energy of each tariff: Lithuania
+        ("1-0:3.8.1(000032.377*kvarh)", "reactive_power_import_total_tariff_1", 32377),
+        ("1-0:3.8.2(000004.143*kvarh)", "reactive_power_import_total_tariff_2", 4143),
+        ("1-0:3.8.3(000000.005*kvarh)", "reactive_power_import_total_tariff_3", 5),
+        ("1-0:3.8.4(000000.001*kvarh)", "reactive_power_import_total_tariff_4", 1),
+        ("1-0:4.8.1(000169.558*kvarh)", "reactive_power_export_total_tariff_1", 169558),
+        ("1-0:4.8.2(000090.184*kvarh)", "reactive_power_export_total_tariff_2", 90184),
+        ("1-0:4.8.3(000000.002*kvarh)", "reactive_power_export_total_tariff_3", 2),
+        ("1-0:4.8.4(000000.003*kvarh)", "reactive_power_export_total_tariff_4", 3),
+        # Reactive energy and power of each quadrant, absolute active energy: Hungary
+        ("1-0:5.8.0(000000.449*kvarh)", "reactive_power_q1_total", 449),
+        ("1-0:6.8.0(000001.844*kvarh)", "reactive_power_q2_total", 1844),
+        ("1-0:7.8.0(000026.291*kvarh)", "reactive_power_q3_total", 26291),
+        ("1-0:8.8.0(000044.783*kvarh)", "reactive_power_q4_total", 44783),
+        ("1-0:5.7.0(00.001*kvar)", "reactive_power_q1", 1),
+        ("1-0:6.7.0(00.002*kvar)", "reactive_power_q2", 2),
+        ("1-0:7.7.0(00.089*kvar)", "reactive_power_q3", 89),
+        ("1-0:8.7.0(00.007*kvar)", "reactive_power_q4", 7),
+        ("1-0:15.8.0(000379.272*kWh)", "active_power_absolute_total", 379272),
+        # Apparent power: Luxembourg, Lithuania
+        ("1-0:9.7.0(00.721*kVA)", "apparent_power_import", 721),
+        ("1-0:10.7.0(00.721*kVA)", "apparent_power_export", 721),
+        # Current average of the active power imported: Belgium
+        ("1-0:1.4.0(02.351*kW)", "active_power_import_current_average", 2351),
+    ],
+)
+def test_reactive_tariff_quadrant_apparent_and_average_values_are_named(
+    line: str, name: str, expected: int
+) -> None:
+    decoded = _decoded_line(line)
+
+    assert decoded == {name: expected}
+    assert type(decoded[name]) is int

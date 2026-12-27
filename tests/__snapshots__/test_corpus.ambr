@@ -44,22 +44,14 @@
 # name: test_decode_corpus[dsmrparser_eon_hu_p1_1]
   dict({
     'decoded': dict({
-      '15.8.0': 800817,
       '17.0.0': 90000,
       '31.4.0': 200.0,
       '42.0.0': '53414733303832323030303032313630',
-      '5.7.0': 0,
-      '5.8.0': 668,
       '51.4.0': 200.0,
-      '6.7.0': 0,
-      '6.8.0': 71,
-      '7.7.0': 504,
-      '7.8.0': 160487,
       '71.4.0': 200.0,
-      '8.7.0': 0,
-      '8.8.0': 143346,
       '96.13.0': '',
       '96.3.10': '1',
+      'active_power_absolute_total': 800817,
       'active_power_export': 2601,
       'active_power_export_total': 627177,
       'active_power_export_total_tariff_1': 401829,
@@ -87,6 +79,14 @@
       'power_factor_l3': 4.552,
       'reactive_power_export_total': 303131,
       'reactive_power_import_total': 123,
+      'reactive_power_q1': 0,
+      'reactive_power_q1_total': 668,
+      'reactive_power_q2': 0,
+      'reactive_power_q2_total': 71,
+      'reactive_power_q3': 504,
+      'reactive_power_q3_total': 160487,
+      'reactive_power_q4': 0,
+      'reactive_power_q4_total': 143346,
       'voltage_l1': 240.4,
       'voltage_l2': 239.1,
       'voltage_l3': 241.2,
@@ -133,7 +133,6 @@
 # name: test_decode_corpus[dsmrparser_fluvius_p1_1]
   dict({
     'decoded': dict({
-      '1.4.0': 2351,
       '17.0.0': 999900,
       '24.1.0': '007',
       '24.4.0': '1',
@@ -148,6 +147,7 @@
       'active_power_export_total_tariff_1': 0,
       'active_power_export_total_tariff_2': 11,
       'active_power_import': 0,
+      'active_power_import_current_average': 2351,
       'active_power_import_l1': 0,
       'active_power_import_l2': 0,
       'active_power_import_l3': 0,
@@ -172,7 +172,6 @@
   dict({
     'decoded': dict({
       '0.0.0': '353738303337',
-      '1.4.0': 4,
       '96.1.2': '202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020',
       '96.1.4': '50220',
       '96.13.0': '',
@@ -185,6 +184,7 @@
       'active_power_export_total_tariff_1': 465932,
       'active_power_export_total_tariff_2': 3609,
       'active_power_import': 0,
+      'active_power_import_current_average': 4,
       'active_power_import_l1': 0,
       'active_power_import_l2': 100,
       'active_power_import_l3': 0,
@@ -216,10 +216,6 @@
   dict({
     'decoded': dict({
       '0.2.8': '50',
-      '3.8.1': 0.0,
-      '3.8.2': 747.0,
-      '4.8.1': 2692848.0,
-      '4.8.2': 1204878.0,
       'active_power_export': 0,
       'active_power_export_total': 58,
       'active_power_export_total_tariff_1': 0,
@@ -233,8 +229,12 @@
       'meter_type_id': '53710000_A',
       'reactive_power_export': 166.0,
       'reactive_power_export_total': 3897726.0,
+      'reactive_power_export_total_tariff_1': 2692848.0,
+      'reactive_power_export_total_tariff_2': 1204878.0,
       'reactive_power_import': 0.0,
       'reactive_power_import_total': 747.0,
+      'reactive_power_import_total_tariff_1': 0.0,
+      'reactive_power_import_total_tariff_2': 747.0,
     }),
     'message_type': 'P1',
   })
