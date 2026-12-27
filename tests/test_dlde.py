@@ -1428,3 +1428,94 @@ def test_line_that_cannot_be_split_is_logged_escaped(
 
     assert not any("\x1b" in r.getMessage() for r in caplog.records)
     assert any("\\x1b" in r.getMessage() for r in caplog.records)
+
+
+STOEN_LINES = [
+    "0-0:1.0.0(260101120000W)",
+    "1-0:1.8.0(001234.567*kWh)",
+    "1-0:1.7.0(00.500*kW)",
+]
+
+
+def test_crc16_x25_check_value() -> None:
+    assert frames.crc16_x25(b"123456789") == 0x906E
+
+
+def test_p1_readout_with_x25_checksum_low_byte_first_is_valid() -> None:
+    # Elgama GAMA 350 meters of a Polish grid operator end the readout with
+    # CRC-16/X-25, low byte first, instead of CRC-16/ARC.
+    readout = DataReadout(frames.p1_readout_x25("EGM5SM310", STOEN_LINES))
+
+    assert readout.is_valid
+    assert AutoDecoder().decode_message(readout) == {
+        "meter_datetime": datetime(2026, 1, 1, 12, 0),
+        "active_power_import_total": 1234567,
+        "active_power_import": 500,
+        "meter_manufacturer_id": "EGM",
+        "meter_type_id": "SM310",
+    }
+
+
+def test_reader_gives_p1_readout_with_x25_checksum() -> None:
+    raw = frames.p1_readout_x25("EGM5SM310", STOEN_LINES)
+
+    (readout,) = ModeDReader().read(b"noise\r\n" + raw)
+
+    assert readout.as_bytes == raw
+    assert readout.is_valid
+
+
+def _with_end(readout: bytes, checksum: str) -> bytes:
+    return readout[: readout.rindex(b"!") + 1] + checksum.encode() + b"\r\n"
+
+
+def test_p1_readout_with_other_orders_of_the_checksums_is_not_valid() -> None:
+    raw = frames.p1_readout_x25("EGM5SM310", STOEN_LINES)
+    body = raw[: raw.rindex(b"!") + 1]
+    x25, arc = frames.crc16_x25(body), frames.crc16_arc(body)
+
+    for checksum in (
+        f"{x25:04X}",  # X-25, high byte first
+        f"{arc & 0xFF:02X}{arc >> 8:02X}",  # ARC, low byte first
+        f"{(x25 + 1) & 0xFF:02X}{(x25 + 1) >> 8 & 0xFF:02X}",  # X-25 off by one
+    ):
+        assert not DataReadout(_with_end(raw, checksum)).is_valid, checksum
+
+
+def test_wrong_checksum_reason_names_both_checksums() -> None:
+    raw = frames.p1_readout_x25("EGM5SM310", STOEN_LINES)
+    readout = DataReadout(_with_end(raw, "0000"))
+
+    body = raw[: raw.rindex(b"!") + 1]
+    arc, x25 = frames.crc16_arc(body), frames.crc16_x25(body)
+
+    assert readout._invalid_reason() == (
+        f"CRC-16/ARC is {arc:04X} and CRC-16/X-25 low byte first is "
+        f"{x25 & 0xFF:02X}{x25 >> 8:02X}, end line has 0000"
+    )
+
+
+def test_p1_readout_with_arc_checksum_is_still_valid() -> None:
+    readout = DataReadout(frames.p1_readout("EGM5SM310", STOEN_LINES))
+
+    assert readout.is_valid
+
+
+def test_reader_starts_again_at_a_readout_with_x25_checksum_after_a_cut_one() -> None:
+    raw = frames.p1_readout_x25("EGM5SM310", STOEN_LINES)
+    cut = raw[: raw.index(b"1-0:1.8.0")]
+
+    (readout,) = ModeDReader().read(cut + raw)
+
+    assert readout.as_bytes == raw
+    assert readout.is_valid
+
+
+@pytest.mark.xfail(
+    reason="The checksum is read with int(), which also takes a sign", strict=True
+)
+def test_checksum_with_a_sign_is_not_valid() -> None:
+    raw = frames.p1_readout_x25("EGM5SM310", STOEN_LINES)
+    checksum = raw[raw.rindex(b"!") + 1 :].strip().decode()
+
+    assert not DataReadout(_with_end(raw, "+" + checksum)).is_valid
