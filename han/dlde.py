@@ -14,8 +14,8 @@ documents its exceptions: for example the transfer speed does not conform to mod
 (5.1), and the end line has a CRC (5.2). Meters do not all send exactly the same
 format, so the reader and decoder are lenient: a readout without CRC is accepted,
 the CRC may be CRC-16/X-25 written low byte first instead of the CRC-16/ARC of
-DSMR (Elgama GAMA 350 meters of a Polish grid operator), and data lines without
-address or value are skipped.
+DSMR (Elgama and Kaifa meters of the Polish grid operator Stoen), and data lines
+without address or value are skipped.
 
 Elgama and Kaifa meters of the Polish grid operator Stoen may send the data lines
 encrypted: after the identification line and the empty line comes a
@@ -366,8 +366,9 @@ class DataReadout(MeterMessageBase):
         if expected_checksum is None and self._protected_pos is not None:
             # As the meters that encrypt send it, and the content is not text to check
             return "encrypted content without CRC"
-        # CRC-16/X-25 only when CRC-16/ARC does not match, as most meters send ARC
-        if expected_checksum in (None, self._calculated_crc):
+        # CRC-16/X-25 only when CRC-16/ARC does not match: DSMR specifies ARC, and only
+        # meters of Stoen are known to send X-25
+        if expected_checksum is None or expected_checksum == self._calculated_crc:
             return None
         if expected_checksum != self._calculated_crc_x25:
             return (
@@ -444,9 +445,8 @@ class DataReadout(MeterMessageBase):
 
     @cached_property
     def _calculated_crc(self) -> int:
-        # CRC16 over the readout from "/" up to and including "!", least significant
-        # bit first and without XOR in or out (DSMR P1 4.2.2, 5.2). This is the
-        # algorithm known as CRC-16/ARC.
+        # CRC-16/ARC: least significant bit first, without XOR in or out (DSMR P1
+        # 4.2.2, 5.2)
         crc = 0x0000
         for byte in self._checked_bytes:
             crc ^= byte
@@ -461,8 +461,7 @@ class DataReadout(MeterMessageBase):
     @cached_property
     def _calculated_crc_x25(self) -> int:
         # CRC-16/X-25 over the same bytes, as the end line shows it: low byte first.
-        # Elgama GAMA 350 meters of a Polish grid operator send it instead of
-        # CRC-16/ARC.
+        # Elgama and Kaifa meters of Stoen (Poland) send it instead of CRC-16/ARC.
         crc = crc16_x25(self._checked_bytes)
         return (crc & 0xFF) << 8 | crc >> 8
 
