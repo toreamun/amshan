@@ -136,7 +136,8 @@ FIELD_POWER_FACTOR_L1 = "power_factor_l1"
 FIELD_POWER_FACTOR_L2 = "power_factor_l2"
 FIELD_POWER_FACTOR_L3 = "power_factor_l3"
 
-# The fields below are read from P1, in the units given; no DLMS list known sends them.
+# The fields below are read from P1, in the units given; no DLMS list known to us sends
+# them.
 # The Kaifa and Kamstrup decoders scale only the codes in their tables, so a list of
 # theirs that sent one of these would need its scaling added to give these units; the
 # Aidon decoder applies the scaler the list sends.
@@ -153,7 +154,7 @@ FIELD_ACTIVE_POWER_EXPORT_TOTAL_TARIFF_2 = "active_power_export_total_tariff_2"
 FIELD_ACTIVE_POWER_EXPORT_TOTAL_TARIFF_3 = "active_power_export_total_tariff_3"
 FIELD_ACTIVE_POWER_EXPORT_TOTAL_TARIFF_4 = "active_power_export_total_tariff_4"
 
-# The reactive energy of each tariff, in varh (Lithuania)
+# The reactive energy of each tariff, in varh (Lithuania, Austria)
 FIELD_REACTIVE_POWER_IMPORT_TOTAL_TARIFF_1 = "reactive_power_import_total_tariff_1"
 FIELD_REACTIVE_POWER_IMPORT_TOTAL_TARIFF_2 = "reactive_power_import_total_tariff_2"
 FIELD_REACTIVE_POWER_IMPORT_TOTAL_TARIFF_3 = "reactive_power_import_total_tariff_3"
@@ -182,15 +183,14 @@ FIELD_ACTIVE_POWER_ABSOLUTE_TOTAL = "active_power_absolute_total"
 FIELD_APPARENT_POWER_IMPORT = "apparent_power_import"
 FIELD_APPARENT_POWER_EXPORT = "apparent_power_export"
 
-# The current average of the active power imported, in W: in Belgium the average of the
-# quarter hour so far (e-MUCS P1). The capacity tariff is based on the averages of whole
-# quarter hours.
+# The current average demand of the active power imported, in W, as Belgian (eMUCS-P1
+# E.2.1, 8) and Swiss meters send it
 FIELD_ACTIVE_POWER_IMPORT_CURRENT_AVERAGE = "active_power_import_current_average"
 
 # The frequency, in Hz
 FIELD_FREQUENCY = "frequency"
 
-# The tariff in use, as the meter sends it when it has no unit, such as "0001"
+# The tariff in use, kept as the text the meter sends, such as "0001"
 FIELD_ACTIVE_TARIFF = "active_tariff"
 
 # Counts: power failures in any phase, long power failures in any phase, and voltage

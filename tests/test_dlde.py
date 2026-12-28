@@ -1697,6 +1697,15 @@ def test_a_value_in_hz_is_a_float_under_any_code() -> None:
     assert _decoded_line("1-0:99.7.0(50*Hz)") == {"99.7.0": 50.0}
 
 
+@pytest.mark.xfail(
+    reason="a value with a known unit is scaled before its field is looked at; no "
+    "meter is known to send the tariff with a unit",
+    strict=True,
+)
+def test_the_active_tariff_with_a_unit_is_kept_as_text() -> None:
+    assert _decoded_line("0-0:96.14.0(0002*kWh)") == {"active_tariff": "0002"}
+
+
 @pytest.mark.parametrize(
     ("line", "name", "expected"),
     [
