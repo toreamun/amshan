@@ -39,7 +39,7 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-serial = ["pyserial-asyncio>=0.4,<1"]
+serial = ["pyserial-asyncio>=0.5,<1"]
 serialx = ["serialx>=1.15.1,<2"]
 # Decrypts encrypted messages (han.protection)
 crypto = ["cryptography>=41"]
