@@ -52,8 +52,9 @@ class MeterMessageBase(ABC):
     def describe_protection(self) -> ProtectionInfo | None:
         """Return how the payload is protected, or None if it is not or there is none.
 
-        As han.protection.describe_protection() of payload; needs no keys. Raise
-        MalformedProtectionError if it is not protected as it says.
+        As han.protection.describe_protection() of payload; needs neither keys nor
+        cryptography, and does not check is_valid. Raise MalformedProtectionError if it
+        is not protected as it says.
         """
         payload = self.payload
         return describe_protection(payload) if payload else None
