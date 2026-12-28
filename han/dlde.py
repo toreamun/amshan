@@ -852,8 +852,8 @@ def _scaled(text: str, factor: int) -> int | float:
 def _count(text: str, unit: str | None) -> int:
     """Return the count in text: digits only, without sign, spaces or unit.
 
-    Raise ValueError otherwise, also for an empty unit, as in (4*). The text is ASCII,
-    as the readout is checked before.
+    Raise ValueError otherwise, also for an empty unit, as in (4*). The content is
+    ASCII (checked in parse_p1_readout_content), so isdigit accepts 0-9 only.
     """
     if unit is not None:
         raise ValueError(f"Not a count: {text!r} has the unit {unit!r}")

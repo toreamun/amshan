@@ -6,7 +6,7 @@ from collections import Counter
 
 import pytest
 
-from han import obis
+from han import obis, obis_map
 from han.obis import (
     OBIS_CODES,
     Obis,
@@ -170,45 +170,50 @@ def _info(code: str) -> ObisInfo:
     return info
 
 
-@pytest.mark.parametrize(
-    ("code", "unit", "phase"),
-    [
-        *((f"{c}.8.{n}", ObisUnit.KWH, None) for c in (1, 2) for n in range(1, 5)),
-        ("14.7.0", ObisUnit.HERTZ, None),
-        ("96.14.0", None, None),
-        ("96.7.21", None, None),
-        ("96.7.9", None, None),
-        *(
-            (f"{c}.{d}.0", None, phase)
-            for d in (32, 36)
-            for phase, c in ((1, 32), (2, 52), (3, 72))
-        ),
-    ],
-)
-def test_unit_and_phase_of_obis_codes(
-    code: str, unit: ObisUnit | None, phase: int | None
+# The codes read from P1, with the category, unit and phase of each
+ACTIVE, REACTIVE = RegisterCategory.ACTIVE_ENERGY, RegisterCategory.REACTIVE_ENERGY
+POWER, QUALITY = RegisterCategory.INSTANTANEOUS_POWER, RegisterCategory.EL_NET_QUALITY
+P1_CODES = [
+    *((f"{c}.8.{n}", ACTIVE, ObisUnit.KWH, None) for c in (1, 2) for n in range(1, 5)),
+    *(
+        (f"{c}.8.{n}", REACTIVE, ObisUnit.KVARH, None)
+        for c in (3, 4)
+        for n in range(1, 5)
+    ),
+    *((f"{c}.7.0", POWER, ObisUnit.KVAR, None) for c in range(5, 9)),
+    *((f"{c}.8.0", REACTIVE, ObisUnit.KVARH, None) for c in range(5, 9)),
+    ("15.8.0", ACTIVE, ObisUnit.KWH, None),
+    ("9.7.0", POWER, ObisUnit.KVA, None),
+    ("10.7.0", POWER, ObisUnit.KVA, None),
+    ("1.4.0", RegisterCategory.CURRENT_PERIOD_DEMAND, ObisUnit.KW, None),
+    ("14.7.0", QUALITY, ObisUnit.HERTZ, None),
+    ("96.14.0", RegisterCategory.MISC, None, None),
+    ("96.7.21", QUALITY, None, None),
+    ("96.7.9", QUALITY, None, None),
+    *(
+        (f"{c}.{d}.0", QUALITY, None, phase)
+        for d in (32, 36)
+        for phase, c in ((1, 32), (2, 52), (3, 72))
+    ),
+]
+
+
+@pytest.mark.parametrize(("code", "category", "unit", "phase"), P1_CODES)
+def test_category_unit_and_phase_of_p1_codes(
+    code: str, category: RegisterCategory, unit: ObisUnit | None, phase: int | None
 ) -> None:
     info = _info(code)
 
-    assert (info.unit, info.phase) == (unit, phase)
+    assert (info.category, info.unit, info.phase) == (category, unit, phase)
 
 
-@pytest.mark.parametrize(
-    ("code", "category", "unit"),
-    [
-        ("3.8.1", RegisterCategory.REACTIVE_ENERGY, ObisUnit.KVARH),
-        ("4.8.4", RegisterCategory.REACTIVE_ENERGY, ObisUnit.KVARH),
-        ("5.7.0", RegisterCategory.INSTANTANEOUS_POWER, ObisUnit.KVAR),
-        ("8.8.0", RegisterCategory.REACTIVE_ENERGY, ObisUnit.KVARH),
-        ("15.8.0", RegisterCategory.ACTIVE_ENERGY, ObisUnit.KWH),
-        ("9.7.0", RegisterCategory.INSTANTANEOUS_POWER, ObisUnit.KVA),
-        ("10.7.0", RegisterCategory.INSTANTANEOUS_POWER, ObisUnit.KVA),
-        ("1.4.0", RegisterCategory.CURRENT_PERIOD_DEMAND, ObisUnit.KW),
-    ],
-)
-def test_category_and_unit_of_p1_codes(
-    code: str, category: RegisterCategory, unit: ObisUnit
-) -> None:
-    info = _info(code)
+def test_the_new_units_are_written_as_in_p1() -> None:
+    assert (ObisUnit.HERTZ.value, ObisUnit.KVA.value) == ("Hz", "kVA")
 
-    assert (info.category, info.unit) == (category, unit)
+
+def test_each_field_has_its_own_name() -> None:
+    names = Counter(
+        value for key, value in vars(obis_map).items() if key.startswith("FIELD_")
+    )
+
+    assert [name for name, count in names.items() if count > 1] == []
