@@ -190,7 +190,7 @@ FIELD_ACTIVE_POWER_IMPORT_CURRENT_AVERAGE = "active_power_import_current_average
 # The frequency, in Hz
 FIELD_FREQUENCY = "frequency"
 
-# The tariff in use, kept as the text the meter sends, such as "0001"
+# The tariff in use, kept as the text the meter sends without a unit, such as "0001"
 FIELD_ACTIVE_TARIFF = "active_tariff"
 
 # Counts: power failures in any phase, long power failures in any phase, and voltage
