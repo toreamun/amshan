@@ -342,8 +342,8 @@ class DataReadout(MeterMessageBase):
 
         It must be ASCII (but for encrypted content), its identification and end lines
         must parse, and its CRC must match the end line when the end line has one (a
-        readout without CRC is valid). The CRC may be CRC-16/ARC or CRC-16/X-25 low
-        byte first; it covers encrypted content as sent.
+        text readout without CRC is valid, an encrypted one is not). The CRC may be
+        CRC-16/ARC or CRC-16/X-25 low byte first; it covers encrypted content as sent.
         """
         return self._invalid_reason() is None
 
