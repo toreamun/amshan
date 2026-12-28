@@ -93,13 +93,16 @@ class AutoDecoder:
 
     An encrypted message (a general-glo-ciphering APDU, with or without the LLC header)
     is decrypted with the keys given to the AutoDecoder, and then decoded as any other
-    (see han.protection for what is read). One that cannot be decrypted, as with a wrong
+    (see han.protection for what is read). So is an encrypted P1 readout (see
+    dlde.DataReadout.is_protected): decode_message decodes its data lines with its
+    identification line, decode_message_payload without, so without the manufacturer
+    and meter type. One that cannot be decrypted, as with a wrong
     key, is logged as a warning the first time for each kind of error, then at debug
     level. So is one decrypted without being verified (the authentication key is not
     given, or the message is not authenticated) that no decoder accepts: the
     encryption key may be wrong. A message only authenticated is read without the
-    encryption key, so this is not said of it. A message that is not encrypted is decoded also with
-    keys: the keys do not make the AutoDecoder refuse it. Without keys an encrypted
+    encryption key, so this is not said of it. A message that is not encrypted is
+    decoded also with keys: the keys do not make the AutoDecoder refuse it. Without keys an encrypted
     message is not decoded: this is logged at info level the first time in each
     AutoDecoder, then at debug level. Errors from decrypting other than those of
     han.protection are raised. After 10 messages in a row that could not be decoded
@@ -218,12 +221,23 @@ class AutoDecoder:
     ) -> dict[str, str | int | float | datetime] | None:
         # Decrypted with a key that was not verified, as noise from a wrong key may be
         key_not_verified = False
+        # An encrypted P1 readout: its payload decrypts to its data lines, decoded
+        # with the identification line of the readout
+        protected_readout = (
+            isinstance(message, dlde.DataReadout) and message.is_protected
+        )
+        # The content for the P1 decoder, which reads no LLC header
+        text = payload
         if protection.is_protected(payload):
             unprotected = self._unprotect(payload)
             if unprotected is None:
                 self._not_decoded(encrypted=True)
                 return None
-            payload, key_not_verified = unprotected
+            text, key_not_verified = unprotected
+            # An APDU gets an LLC header, as the decoders read past one before it;
+            # the text of a P1 telegram gets none
+            plain = text.startswith(_P1_START)
+            payload = text if plain else _LLC_HEADER + text
         accepted: list[tuple[str, dict[str, str | int | float | datetime]]] = []
         # Why each decoder rejected the message, kept as text (and only for debug
         # logging): an exception would keep this frame alive through its traceback.
@@ -232,9 +246,9 @@ class AutoDecoder:
         for name, decoder in self._decoder_list():
             try:
                 decoded = (
-                    dlde.decode_p1_readout(message)
+                    dlde.decode_p1_readout(message, text if protected_readout else None)
                     if name == "P1" and isinstance(message, dlde.DataReadout)
-                    else decoder(payload)
+                    else decoder(text if name == "P1" else payload)
                 )
             except (construct.ConstructError, ValueError) as ex:
                 if debug:
@@ -318,14 +332,12 @@ class AutoDecoder:
             )
 
     def _unprotect(self, payload: bytes) -> tuple[bytes, bool] | None:
-        """Return the protected payload unprotected, for the decoders, and whether it
-        was decrypted with a key that was not verified, or None.
+        """Return the content of the protected payload, and whether it was decrypted
+        with a key that was not verified, or None.
 
-        None without keys, or when the protection cannot be taken off. An APDU gets
-        an LLC header, as the decoders read past one before it; the text of a P1
-        telegram gets none. Why a payload cannot be unprotected is logged as a warning
-        the first time for each kind of error, then at debug level. Only the text of
-        the error is logged, and it has no key.
+        None without keys, or when the protection cannot be taken off. Why a payload cannot be unprotected is logged
+        as a warning the first time for each kind of error, then at debug level. Only
+        the text of the error is logged, and it has no key.
         """
         keys = self.__security_keys
         if keys is None:
@@ -346,11 +358,8 @@ class AutoDecoder:
                 str(ex),
             )
             return None
-        content = unprotected.content
-        if not content.startswith(_P1_START):
-            content = _LLC_HEADER + content
         decrypted = unprotected.protection.encrypted is True
-        return content, decrypted and not unprotected.verified
+        return unprotected.content, decrypted and not unprotected.verified
 
     def _log_first_time(
         self,

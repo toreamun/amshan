@@ -90,7 +90,8 @@ def ciphered(
     counter; an authenticated APDU has the first 12 octets of the GCM tag, over the
     security control octet and the authentication key, and for an APDU that is only
     authenticated also the APDU. Only encrypted is GCM without tag, which is CTR from
-    counter 2.
+    counter 2. A system title of no octets gives 8 zero octets in the initialization
+    vector.
     """
     from cryptography.hazmat.primitives.ciphers import (  # noqa: PLC0415
         Cipher,
@@ -100,7 +101,7 @@ def ciphered(
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM  # noqa: PLC0415
 
     counter = invocation_counter.to_bytes(4, "big")
-    iv = system_title + counter
+    iv = (system_title or bytes(8)) + counter
     sc = bytes([security_control])
     authenticated = bool(security_control & 0x10)
     encrypted = bool(security_control & 0x20)
@@ -244,9 +245,46 @@ def p1_readout(ident: str, lines: list[str]) -> bytes:
 
 def p1_readout_x25(ident: str, lines: list[str]) -> bytes:
     """Build a P1 readout ending with CRC-16/X-25, low byte first, as GAMA 350 sends."""
-    body = f"/{ident}\r\n\r\n" + "".join(f"{line}\r\n" for line in lines) + "!"
-    crc = crc16_x25(body.encode("ascii"))
-    return (body + f"{crc & 0xFF:02X}{crc >> 8:02X}\r\n").encode("ascii")
+    content = "".join(f"{line}\r\n" for line in lines).encode("ascii")
+    return _with_x25_end_line(f"/{ident}\r\n\r\n".encode("ascii") + content)
+
+
+def _with_x25_end_line(body: bytes) -> bytes:
+    """Return the readout with "!" and the CRC-16/X-25 of all before it, low byte first.
+
+    The CRC covers the "!" too.
+    """
+    body += b"!"
+    crc = crc16_x25(body)
+    return body + f"{crc & 0xFF:02X}{crc >> 8:02X}\r\n".encode("ascii")
+
+
+def p1_protected_readout(
+    ident: str,
+    lines: list[str],
+    *,
+    encryption_key: bytes = ENCRYPTION_KEY,
+    authentication_key: bytes = AUTHENTICATION_KEY,
+    invocation_counter: int = 0,
+) -> bytes:
+    """Build an encrypted P1 readout as Elgama and Kaifa meters of Stoen send it.
+
+    The identification line and an empty line, then a general-glo-ciphering APDU
+    without its tag octet and with a system title of no octets: 0x00, the A-XDR
+    length, security control 0x30, the invocation counter, the ciphertext of the
+    data lines and the 12-octet authentication tag. The initialization vector is 8
+    zero octets and the invocation counter. The end line has the CRC-16/X-25 of the
+    readout up to and including "!", low byte first.
+    """
+    apdu = ciphered(
+        "".join(f"{line}\r\n" for line in lines).encode("ascii"),
+        encryption_key=encryption_key,
+        authentication_key=authentication_key,
+        system_title=b"",
+        invocation_counter=invocation_counter,
+    )
+    # Without the tag octet of the APDU
+    return _with_x25_end_line(f"/{ident}\r\n\r\n".encode("ascii") + apdu[1:])
 
 
 def crc16_x25(data: bytes) -> int:

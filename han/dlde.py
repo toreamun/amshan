@@ -17,6 +17,16 @@ the CRC may be CRC-16/X-25 written low byte first instead of the CRC-16/ARC of
 DSMR (Elgama GAMA 350 meters of a Polish grid operator), and data lines without
 address or value are skipped.
 
+Elgama and Kaifa meters of the Polish grid operator Stoen may send the data lines
+encrypted: after the identification line and the empty line comes a
+general-glo-ciphering APDU without its tag octet and with a system title of no octets
+(0x00 first), then the end line, whose CRC covers the readout as sent. The reader reads
+such content by its A-XDR length, as it may hold "!" and line feeds, and the end line
+must follow right after it. DataReadout.payload is then the APDU, which
+AutoDecoder.decode_message decrypts with the keys and decodes with the identification
+line. A text readout with 0x00 first after its empty line is read as such content
+too, and so given up by the reader; no meter is known to send one.
+
 A value with a known unit (in any case, and with spaces around it) is decoded as a
 number in W, Wh, VA, VAh, var, varh, V or A: a value in kW, kWh, kVA, kVAh, kvar or
 kvarh is multiplied by 1000 exactly. A value in W, Wh, VA, VAh or a kilo unit is an
@@ -54,7 +64,7 @@ from re import Pattern
 from re import compile as regex_compile
 from typing import cast
 
-from han import obis_map
+from han import obis_map, protection
 from han.common import MeterMessageBase, MeterMessageType, MeterReaderBase
 from han.fastframecheck import crc16_x25
 from han.obis import Obis
@@ -216,22 +226,86 @@ class Ident:
         return self._match.string
 
 
+# An encrypted readout (see DataReadout.is_protected) has an empty line after its
+# identification line, then content that begins with a system title of no octets. Its
+# payload gets the tag of a general-glo-ciphering APDU in front.
+_EMPTY_LINES = (b"\r\n", b"\n")
+_PROTECTED_CONTENT_START = b"\x00"
+_GENERAL_GLO_CIPHERING_TAG = bytes((protection._GENERAL_GLO_CIPHERING_TAG,))
+
+# Encrypted content has at least its security control and invocation counter after its
+# length
+_PROTECTED_CONTENT_MIN_LENGTH = 5
+
+# Put after the length octets that have arrived, to tell a length that may still come
+# from one that cannot: it makes the first octet or the octets after 0x8n a length of
+# at least 129, so that only a first octet han.protection does not read is refused
+_LENGTH_STILL_TO_COME = b"\x81\xff\xff\xff"
+
+
+def _protected_content_start(data: bytes | bytearray, data_pos: int) -> int | None:
+    """Return where encrypted content begins after the empty line, or None."""
+    for empty_line in _EMPTY_LINES:
+        start = data_pos + len(empty_line)
+        if data.startswith(empty_line, data_pos) and data.startswith(
+            _PROTECTED_CONTENT_START, start
+        ):
+            return start
+    return None
+
+
+def _protected_content_length(data: bytes | bytearray, start: int) -> int:
+    """
+    Return the number of octets of the encrypted content at start.
+
+    The content is 0x00 (no system title), an A-XDR length and as many octets, all
+    counted. Raise MalformedProtectionError when the length has not all arrived, is
+    not an A-XDR length that han.protection reads, or is too short for a security
+    control octet and an invocation counter.
+    """
+    length, end = protection._axdr_length(data, start + 1)
+    if length < _PROTECTED_CONTENT_MIN_LENGTH:
+        msg = f"Encrypted content of {length} octets"
+        raise protection.MalformedProtectionError(msg)
+    return end - start + length
+
+
 class DataReadout(MeterMessageBase):
     """Mode D data readout."""
 
     def __init__(self, readout: bytes) -> None:
-        """Initialize DataReadout."""
+        """
+        Initialize DataReadout.
+
+        Raise ValueError when the readout does not start with "/" or has no "!".
+        Content that begins as encrypted content (see is_protected) but whose length
+        does not end at "!" is read as text, which is not valid unless it is ASCII.
+        """
         self._readout = readout.lstrip()
         if not self._readout or self._readout[0] != START_CHARACTER_HEX:
             raise ValueError("Readout must start with '/' character")
 
-        self._end_pos = self._readout.find(END_CHARACTER_HEX)
+        self._data_pos = self._readout.find(LF_CHARACTER) + 1
+        self._protected_pos = _protected_content_start(self._readout, self._data_pos)
+        if self._protected_pos is not None:
+            # The end line follows the encrypted content, which may have "!" too
+            try:
+                end = self._protected_pos + _protected_content_length(
+                    self._readout, self._protected_pos
+                )
+            except protection.MalformedProtectionError:
+                end = len(self._readout)
+            if not self._readout.startswith(b"!", end):
+                self._protected_pos = None
+        self._end_pos = (
+            self._readout.find(END_CHARACTER_HEX)
+            if self._protected_pos is None
+            else end
+        )
         if self._end_pos == -1:
             raise ValueError(
                 "Readout must have an end line starting with '!' character."
             )
-
-        self._data_pos = self._readout.find(LF_CHARACTER) + 1
 
         self._calculated_crc = self._calculate_crc16_arc()
         self._calculated_crc_x25 = self._calculate_crc16_x25()
@@ -247,25 +321,52 @@ class DataReadout(MeterMessageBase):
         return MeterMessageType.P1
 
     @property
+    def is_protected(self) -> bool:
+        """
+        Return True when the readout has encrypted content in place of data lines.
+
+        Elgama and Kaifa meters of Stoen (Poland) send the identification line, an
+        empty line, a general-glo-ciphering APDU without its tag octet and with a
+        system title of no octets (0x00 first), and the end line right after it. This
+        is told by that form (with a length that has room for the security control
+        octet and the invocation counter), not by decrypting, and is_valid also asks for
+        the CRC these meters send. payload is then the APDU with its tag
+        octet put back, for han.protection and AutoDecoder with keys; data_lines,
+        parse_p1_readout and decode_p1_readout without content raise ValueError.
+        """
+        return self._protected_pos is not None
+
+    @property
     def is_valid(self) -> bool:
         """
         Return True when the readout is valid.
 
-        It must be ASCII, its identification and end lines must parse, and its CRC
-        must match the end line when the end line has one (a readout without CRC is
-        valid). The CRC may be CRC-16/ARC or CRC-16/X-25 low byte first.
+        It must be ASCII (but for encrypted content), its identification and end lines
+        must parse, and its CRC must match the end line when the end line has one (a
+        readout without CRC is valid). The CRC may be CRC-16/ARC or CRC-16/X-25 low
+        byte first; it covers encrypted content as sent.
         """
         return self._invalid_reason() is None
 
     def _invalid_reason(self) -> str | None:
         """Return why the readout is not valid, or None when it is."""
-        if not self._readout.isascii():
+        if self._protected_pos is None:
+            text_parts = [self._readout]
+        else:
+            text_parts = [
+                self._readout[: self._protected_pos],
+                self._readout[self._end_pos :],
+            ]
+        if not all(part.isascii() for part in text_parts):
             return "non-ASCII byte"
         try:
             expected_checksum = self.expected_checksum
             self._ident = self.identification_line
         except ValueError as ex:
             return f"bad identification or end line: {ex}"
+        if expected_checksum is None and self._protected_pos is not None:
+            # As the meters that encrypt send it, and the content is not text to check
+            return "encrypted content without CRC"
         if expected_checksum is not None and expected_checksum not in (
             self._calculated_crc,
             self._calculated_crc_x25,
@@ -284,7 +385,16 @@ class DataReadout(MeterMessageBase):
 
     @property
     def payload(self) -> bytes:
-        """Readout data block as bytes."""
+        """
+        Readout data block as bytes.
+
+        For an encrypted readout (see is_protected), its general-glo-ciphering APDU,
+        with the tag octet 0xDB put back in front, not the data lines.
+        """
+        if self._protected_pos is not None:
+            return _GENERAL_GLO_CIPHERING_TAG + bytes(
+                self._readout[self._protected_pos : self._end_pos]
+            )
         return bytes(self._readout[self._data_pos : self._end_pos])
 
     @property
@@ -313,8 +423,10 @@ class DataReadout(MeterMessageBase):
         Return data lines.
 
         Raises ValueError (UnicodeDecodeError) when the data is not ASCII, which
-        is_valid reports as an invalid readout.
+        is_valid reports as an invalid readout, and ValueError when it is encrypted.
         """
+        if self._protected_pos is not None:
+            raise ValueError("The data lines of the readout are encrypted.")
         data = self._readout[self._data_pos : self._end_pos]
         return [line for line in data.decode("ascii").splitlines() if len(line.strip())]
 
@@ -357,6 +469,10 @@ class ModeDReader(MeterReaderBase[DataReadout]):
         """Initialize ModeDReader."""
         self._buffer = bytearray()  # bytes after the last line feed
         self._raw_data = bytearray()  # lines of the readout being read
+        # The identification line and an empty line are read: encrypted content
+        # (0x00 first) may follow, which is read by its length, not by lines
+        self._content_may_follow = False
+        self._given_up = False  # a readout has been given up and logged as a warning
 
     @property
     def is_in_hunt_mode(self) -> bool:
@@ -373,7 +489,18 @@ class ModeDReader(MeterReaderBase[DataReadout]):
         readouts_received: list[DataReadout] = []
         self._buffer.extend(data_chunk)
 
-        while (lf_pos := self._buffer.find(LF_CHARACTER)) >= 0:
+        while True:
+            if self._content_may_follow:
+                if not self._buffer:
+                    break
+                if not self._buffer.startswith(_PROTECTED_CONTENT_START):
+                    self._content_may_follow = False
+                elif not self._read_protected_content():
+                    break
+                continue
+            lf_pos = self._buffer.find(LF_CHARACTER)
+            if lf_pos < 0:
+                break
             line = self._buffer[: lf_pos + 1]
             del self._buffer[: lf_pos + 1]
             readout = self._read_line(line)
@@ -390,8 +517,58 @@ class ModeDReader(MeterReaderBase[DataReadout]):
             )
             del self._buffer[: start if start >= 0 else len(self._buffer)]
             self._raw_data.clear()
+            self._content_may_follow = False
 
         return readouts_received
+
+    def _read_protected_content(self) -> bool:
+        """
+        Read the encrypted content at the start of the buffer.
+
+        Return False when more bytes are needed. The content is 0x00, an A-XDR length
+        and as many octets (see DataReadout.is_protected); "!" and line feeds in it are
+        data. The readout is given up when the length is not an A-XDR length that
+        han.protection reads, is too long, or does not end at the end line.
+        """
+        try:
+            length = _protected_content_length(self._buffer, 0)
+        except protection.MalformedProtectionError:
+            try:
+                _protected_content_length(self._buffer + _LENGTH_STILL_TO_COME, 0)
+            except protection.MalformedProtectionError:
+                length = _MAX_BUFFER_LENGTH  # not a length: given up below
+            else:
+                return False
+        if len(self._raw_data) + length > _MAX_BUFFER_LENGTH:
+            self._give_up("has no valid length or is too long")
+            return True
+        if len(self._buffer) <= length:
+            return False
+        if self._buffer[length] != END_CHARACTER_HEX:
+            self._give_up("is not followed by the end line")
+            return True
+        self._raw_data.extend(self._buffer[:length])
+        del self._buffer[:length]
+        self._content_may_follow = False
+        return True
+
+    def _give_up(self, reason: str) -> None:
+        """
+        Give up the readout being read, and hunt for the next one in the buffer.
+
+        The buffer still has the bytes taken for its content, where the next readout
+        may begin when this one was cut. Logged as a warning the first time for this
+        reader, then at debug level, as no readout comes of it.
+        """
+        _LOGGER.log(
+            logging.DEBUG if self._given_up else logging.WARNING,
+            "Encrypted content of a P1 readout %s, the readout is given up (later "
+            "ones are logged at debug level)",
+            reason,
+        )
+        self._given_up = True
+        self._raw_data.clear()
+        self._content_may_follow = False
 
     def _read_line(self, line: bytearray) -> DataReadout | None:
         # When hunting, a readout may start after noise on the same line. While
@@ -413,6 +590,10 @@ class ModeDReader(MeterReaderBase[DataReadout]):
             return None
         else:
             self._raw_data.extend(line)
+            # An empty line right after the identification line
+            self._content_may_follow = (
+                line in _EMPTY_LINES and self._raw_data.count(LF_CHARACTER) == 2  # noqa: PLR2004
+            )
 
         if len(self._raw_data) > _MAX_BUFFER_LENGTH:
             _LOGGER.debug("Readout is too long, discarding it")
@@ -478,7 +659,13 @@ def _parse_p1_datetime(value: str) -> datetime:
 def parse_p1_readout(
     readout: DataReadout,
 ) -> list[DataSet]:
-    """Parse data readout content."""
+    """Parse data readout content.
+
+    Raise ValueError when the content is not ASCII, or when it is encrypted (see
+    DataReadout.is_protected).
+    """
+    if readout.is_protected:
+        raise ValueError("The data lines of the readout are encrypted.")
     return parse_p1_readout_content(readout.payload)
 
 
@@ -667,14 +854,22 @@ def decode_p1_readout_content(
     return decoded
 
 
-def decode_p1_readout(readout: DataReadout) -> dict[str, str | int | float | datetime]:
+def decode_p1_readout(
+    readout: DataReadout, content: bytes | None = None
+) -> dict[str, str | int | float | datetime]:
     """Decode P1 readout into dictionary.
 
     The identification line gives the manufacturer and, when there is one, the meter
     type, also when no data line gives a value: such a readout still shows that the
-    meter is there.
+    meter is there. content is the data lines when they are not those of the readout:
+    the decrypted content of an encrypted readout (see DataReadout.is_protected), which
+    without it raises ValueError.
     """
-    data_sets = parse_p1_readout(readout)
+    data_sets = (
+        parse_p1_readout(readout)
+        if content is None
+        else parse_p1_readout_content(content)
+    )
     decoded = _decode_parsed(data_sets)
 
     decoded[obis_map.FIELD_METER_MANUFACTURER_ID] = (

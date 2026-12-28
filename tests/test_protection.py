@@ -139,6 +139,22 @@ def test_manufacturer_is_none_when_the_title_has_no_letters() -> None:
     assert info.manufacturer_id is None
 
 
+def test_system_title_of_no_octets_is_read() -> None:
+    # As in the encrypted P1 readouts of Stoen: the initialization vector has 8 zero
+    # octets in place of the title
+    payload = frames.ciphered(APDU, system_title=b"")
+
+    info = describe_protection(payload)
+    unprotected = unprotect(payload, KEYS)
+
+    assert info is not None
+    assert info.system_title == b""
+    assert info.manufacturer_id is None
+    assert info.supported
+    assert unprotected.verified
+    assert unprotected.content == APDU
+
+
 @pytest.mark.parametrize(
     "payload",
     [
