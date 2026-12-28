@@ -97,6 +97,8 @@ ConnectionManager maintains the connection and reconnects if it is lost. A back-
 
 `close()` stops the manager for good. It is synchronous, so a signal handler can call it; `connect_loop()` then returns. With serialx, a lock on a local serial port is held until its transport has closed the port, which happens after `close()` returns: await `wait_closed()` before opening the port again.
 
+A program that opens the first connection itself, for example to tell the user at once that the port cannot be opened, can give it as `ConnectionManager(connect, connection=...)`. `connect_loop()` reads it before it calls the factory, and `close()` closes it also when the loop has not run.
+
 ```python
 queue = Queue()
 

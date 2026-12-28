@@ -1553,3 +1553,51 @@ def test_a_subclass_can_set_the_maximum_delay_of_exponential_back_off() -> None:
     for _ in range(10):
         back_off.failure()
     assert back_off.current_delay_sec == 300
+
+
+def open_connection() -> tuple[SlowClosingTransport, SmartMeterMessageProtocol]:
+    """Return a connection opened before the manager, as a setup that checks the port."""
+    transport = SlowClosingTransport()
+    protocol = SmartMeterMessageProtocol(asyncio.Queue(), hdlc_readers())
+    protocol.connection_made(transport)  # type: ignore[arg-type]
+    transport.protocol = protocol
+    return transport, protocol
+
+
+async def test_a_connection_given_to_the_manager_is_used_before_the_factory() -> None:
+    connections = FakeConnections()
+    transport, protocol = open_connection()
+    manager = ConnectionManager(connections.factory, connection=(transport, protocol))  # type: ignore[arg-type]
+    loop_task = asyncio.create_task(manager.connect_loop())
+    await asyncio.sleep(0)
+
+    assert connections.calls == 0
+
+    # When it is lost, the factory makes the next one
+    protocol.connection_lost(None)
+    await connections.wait_connected()
+    assert connections.calls == 1
+
+    manager.close()
+    await ended(loop_task)
+
+
+async def test_a_connection_given_to_the_manager_is_closed_by_close_before_the_loop() -> (
+    None
+):
+    connections = FakeConnections()
+    transport, protocol = open_connection()
+    manager = ConnectionManager(connections.factory, connection=(transport, protocol))  # type: ignore[arg-type]
+
+    manager.close()
+    assert transport.closed == 1
+
+    # Waited for until it is lost, as the port is held until then
+    waiting = asyncio.create_task(manager.wait_closed())
+    await asyncio.sleep(0)
+    assert not waiting.done()
+    transport.release.set()
+    await asyncio.wait_for(waiting, 1)
+
+    await ended(asyncio.create_task(manager.connect_loop()))
+    assert connections.calls == 0
