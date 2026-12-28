@@ -154,6 +154,24 @@ def test_plain_readout_has_no_protection_to_describe() -> None:
     )
 
 
+def test_protection_of_content_too_short_for_its_tag_is_malformed() -> None:
+    # Authenticated and encrypted (0x30), with a body of 3 octets: the tag needs 12
+    raw = _with_end_line(f"/{IDENT}\r\n\r\n".encode() + b"\x00\x08\x30\0\0\0\x01abc!")
+    readout = DataReadout(raw)
+    assert readout.is_protected
+
+    with pytest.raises(protection.MalformedProtectionError, match="tag"):
+        readout.describe_protection()
+
+
+def test_content_whose_length_does_not_end_at_the_end_line_has_no_protection() -> None:
+    # Read as text, as the constructor says, and not as encrypted content
+    readout = DataReadout(_with_length_one_short(_readout()))
+
+    assert not readout.is_protected
+    assert readout.describe_protection() is None
+
+
 def test_payload_of_encrypted_readout_is_unprotected_to_its_data_lines() -> None:
     unprotected = protection.unprotect(DataReadout(_readout()).payload, KEYS)
 
