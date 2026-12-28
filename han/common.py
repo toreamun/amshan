@@ -53,8 +53,9 @@ class MeterMessageBase(ABC):
         """Return how the payload is protected, or None if it is not or there is none.
 
         As han.protection.describe_protection() of payload; needs neither keys nor
-        cryptography, and does not check is_valid. Raise MalformedProtectionError if it
-        is not protected as it says.
+        cryptography, and does not check is_valid. Raise MalformedProtectionError if the
+        payload is protected but its structure is not whole; neither the keys nor
+        whether han reads the protection are checked here.
         """
         payload = self.payload
         return describe_protection(payload) if payload else None

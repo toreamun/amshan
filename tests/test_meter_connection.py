@@ -1640,6 +1640,8 @@ async def test_a_loop_started_again_after_a_cancel_does_not_use_it_again() -> No
     await asyncio.sleep(0)
     assert not waiting.done()
     connections.protocols[-1].connection_lost(None)
+    await asyncio.sleep(0)
+    assert not waiting.done()
     transport.release.set()
     await asyncio.wait_for(waiting, 1)
 

@@ -49,6 +49,9 @@ def test_han_is_imported_without_cryptography() -> None:
         "            raise ModuleNotFoundError(name)\n"
         "sys.meta_path.insert(0, Block())\n"
         "import han.autodecoder, han.common, han.dlde, han.hdlc, han.meter_connection\n"
+        "from han.common import DlmsMessage\n"
+        "apdu = bytes.fromhex('db085359535449544c45052000000001')\n"
+        "assert DlmsMessage(apdu).describe_protection().manufacturer_id == 'SYS'\n"
     )
     subprocess.run(  # noqa: S603 - the code run is the fixed text above
         [sys.executable, "-c", blocker],

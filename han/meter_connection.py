@@ -414,8 +414,8 @@ class ConnectionManager:
             as one a setup opened to check the port. The manager takes it over: the
             first connect_loop() uses it, and calls the factory when it is lost (which
             counts as a lost connection). close() closes it also when the loop has not
-            run, and so does a loop cancelled from outside; a loop started again does
-            not use it.
+            run, and so does a loop cancelled from outside once it runs; a loop started
+            again does not use it.
         """
         if not inspect.iscoroutinefunction(connection_factory):
             raise ValueError(
