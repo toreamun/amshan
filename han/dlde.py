@@ -342,13 +342,15 @@ class DataReadout(MeterMessageBase):
         """
         Return how the readout is protected, or None if it is not (see is_protected).
 
-        The manufacturer is taken from the identification line, and is None when the
-        line cannot be read. The CRC is not checked (see is_valid).
+        manufacturer_id is taken from the identification line, as the system title
+        names none; it is None when the line cannot be read. The CRC is not checked
+        (see is_valid). Raise MalformedProtectionError if content read as encrypted is
+        not protected as it says: is_protected tells its form, not that it is whole.
         """
         if self._protected_pos is None:
             return None
         described = super().describe_protection()
-        if described is None:
+        if described is None:  # not when protected; for the type checker
             return None
         try:
             manufacturer_id = self.identification_line.manufacturer_id

@@ -410,9 +410,12 @@ class ConnectionManager:
         Initialize class.
 
         :param connection_factory: A coroutine function that returns a Transport and SmartMeterProtocol tuple.
-        :param connection: A connection already open, such as one a setup opened to
-            check the port. connect_loop() reads it before it calls the factory, and
-            close() closes it also when the loop has not run.
+        :param connection: A connection already open, as the factory returns it, such
+            as one a setup opened to check the port. The manager takes it over: the
+            first connect_loop() uses it, and calls the factory when it is lost (which
+            counts as a lost connection). close() closes it also when the loop has not
+            run, and so does a loop cancelled from outside; a loop started again does
+            not use it.
         """
         if not inspect.iscoroutinefunction(connection_factory):
             raise ValueError(
@@ -480,7 +483,7 @@ class ConnectionManager:
         self._close_connection()
 
     async def wait_closed(self) -> None:
-        """Wait until connect_loop() has ended and the connections it closed are lost.
+        """Wait until connect_loop() has ended and the connections closed are lost.
 
         A connection that could neither be closed nor aborted (which is logged) is not
         waited for. A lock on a serial port is held until its transport has closed it, which
@@ -505,7 +508,7 @@ class ConnectionManager:
 
     async def connect_loop(self) -> None:
         """
-        Connect to meter using connection factory, and keep reconnecting if connection is lost.
+        Connect to meter using connection factory (after the connection given, if any), and keep reconnecting if connection is lost.
 
         close() ends the loop: it returns normally and closes its connection. Cancelled
         otherwise, it closes its connection and lets the cancellation through. It
@@ -529,7 +532,7 @@ class ConnectionManager:
         self._loop_done.clear()
         try:
             while True:
-                # A connection given to the manager is read before the factory is called
+                # A connection given to the manager is used before the factory is called
                 if self._connection is None:
                     await self._try_connect()
                 if self._closed:
