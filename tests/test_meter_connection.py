@@ -938,13 +938,21 @@ def slow_closing_factory(
     transport: SlowClosingTransport, connected: asyncio.Event
 ) -> Any:
     async def factory() -> Any:
-        protocol = SmartMeterMessageProtocol(asyncio.Queue(), hdlc_readers())
-        protocol.connection_made(transport)  # type: ignore[arg-type]
-        transport.protocol = protocol
+        connection = connect(transport)
         connected.set()
-        return transport, protocol
+        return connection
 
     return factory
+
+
+def connect(
+    transport: SlowClosingTransport,
+) -> tuple[SlowClosingTransport, SmartMeterMessageProtocol]:
+    """Connect a protocol to the transport, as the transport functions of asyncio do."""
+    protocol = SmartMeterMessageProtocol(asyncio.Queue(), hdlc_readers())
+    protocol.connection_made(transport)  # type: ignore[arg-type]
+    transport.protocol = protocol
+    return transport, protocol
 
 
 async def test_wait_closed_returns_when_the_port_is_closed() -> None:
@@ -1555,19 +1563,19 @@ def test_a_subclass_can_set_the_maximum_delay_of_exponential_back_off() -> None:
     assert back_off.current_delay_sec == 300
 
 
-def open_connection() -> tuple[SlowClosingTransport, SmartMeterMessageProtocol]:
-    """Return a connection opened before the manager, as a setup that checks the port."""
-    transport = SlowClosingTransport()
-    protocol = SmartMeterMessageProtocol(asyncio.Queue(), hdlc_readers())
-    protocol.connection_made(transport)  # type: ignore[arg-type]
-    transport.protocol = protocol
-    return transport, protocol
-
-
-async def test_a_connection_given_to_the_manager_is_used_before_the_factory() -> None:
+def given_connection() -> tuple[
+    FakeConnections, SlowClosingTransport, SmartMeterMessageProtocol, ConnectionManager
+]:
+    """Return a manager given a connection opened before it, as a setup that checks the
+    port opens it, with the factory of the next connections."""
     connections = FakeConnections()
-    transport, protocol = open_connection()
+    transport, protocol = connect(SlowClosingTransport())
     manager = ConnectionManager(connections.factory, connection=(transport, protocol))  # type: ignore[arg-type]
+    return connections, transport, protocol, manager
+
+
+async def test_a_given_connection_is_used_before_the_factory() -> None:
+    connections, _, protocol, manager = given_connection()
     loop_task = asyncio.create_task(manager.connect_loop())
     await asyncio.sleep(0)
 
@@ -1582,12 +1590,8 @@ async def test_a_connection_given_to_the_manager_is_used_before_the_factory() ->
     await ended(loop_task)
 
 
-async def test_a_connection_given_to_the_manager_is_closed_by_close_before_the_loop() -> (
-    None
-):
-    connections = FakeConnections()
-    transport, protocol = open_connection()
-    manager = ConnectionManager(connections.factory, connection=(transport, protocol))  # type: ignore[arg-type]
+async def test_a_given_connection_is_closed_by_close_before_the_loop() -> None:
+    connections, transport, _, manager = given_connection()
 
     manager.close()
     assert transport.closed == 1
@@ -1603,11 +1607,9 @@ async def test_a_connection_given_to_the_manager_is_closed_by_close_before_the_l
     assert connections.calls == 0
 
 
-async def test_a_connection_given_to_the_manager_already_lost_is_replaced() -> None:
-    connections = FakeConnections()
-    transport, protocol = open_connection()
+async def test_a_given_connection_already_lost_is_replaced() -> None:
+    connections, _, protocol, manager = given_connection()
     protocol.connection_lost(None)
-    manager = ConnectionManager(connections.factory, connection=(transport, protocol))  # type: ignore[arg-type]
     loop_task = asyncio.create_task(manager.connect_loop())
 
     await connections.wait_connected()
@@ -1617,17 +1619,13 @@ async def test_a_connection_given_to_the_manager_already_lost_is_replaced() -> N
     await ended(loop_task)
 
 
-async def test_a_loop_started_again_after_a_cancel_does_not_use_the_given_connection_again() -> (
-    None
-):
-    connections = FakeConnections()
-    transport, protocol = open_connection()
-    manager = ConnectionManager(connections.factory, connection=(transport, protocol))  # type: ignore[arg-type]
+async def test_a_loop_started_again_after_a_cancel_does_not_use_it_again() -> None:
+    connections, transport, _, manager = given_connection()
     loop_task = asyncio.create_task(manager.connect_loop())
     await asyncio.sleep(0)
     loop_task.cancel()
     with pytest.raises(asyncio.CancelledError):
-        await loop_task
+        await ended(loop_task)
     assert transport.closed == 1
 
     # Started again while the given connection is still closing
