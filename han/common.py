@@ -7,6 +7,7 @@ from enum import Enum, auto
 from typing import TYPE_CHECKING, Generic, TypeVar
 
 from han._deprecation import renamed_names
+from han.protection import ProtectionInfo, describe_protection
 
 __all__ = [
     "DlmsMessage",
@@ -47,6 +48,15 @@ class MeterMessageBase(ABC):
     @abstractmethod
     def payload(self) -> bytes | None:
         """Payload field."""
+
+    def describe_protection(self) -> ProtectionInfo | None:
+        """Return how the payload is protected, or None if it is not or there is none.
+
+        As han.protection.describe_protection() of payload; needs no keys. Raise
+        MalformedProtectionError if it is not protected as it says.
+        """
+        payload = self.payload
+        return describe_protection(payload) if payload else None
 
 
 class DlmsMessage(MeterMessageBase):

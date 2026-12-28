@@ -342,19 +342,14 @@ class DataReadout(MeterMessageBase):
         """
         Return how the readout is protected, or None if it is not (see is_protected).
 
-        As han.protection.describe_protection() of payload, with the manufacturer from
-        the identification line, as the system title of these readouts has no octets.
-        manufacturer_id is None when the identification line cannot be read. Content
-        whose length does not end at "!" is read as text (see the constructor), so it
-        gives None too. The CRC is not checked (see is_valid). Raise
-        MalformedProtectionError if content read as encrypted is not protected as it
-        says.
+        The manufacturer is taken from the identification line, and is None when the
+        line cannot be read. The CRC is not checked (see is_valid).
         """
         if self._protected_pos is None:
             return None
-        described = protection.describe_protection(self.payload)
-        if described is None or described.manufacturer_id is not None:
-            return described
+        described = super().describe_protection()
+        if described is None:
+            return None
         try:
             manufacturer_id = self.identification_line.manufacturer_id
         except ValueError:

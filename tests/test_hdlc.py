@@ -11,6 +11,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from han import hdlc
+from han.common import DlmsMessage
 from han.fastframecheck import FastFrameCheckSequence16, crc16_x25
 from tests import frames
 
@@ -1595,3 +1596,31 @@ def test_abort_sequence_without_octet_stuffing_by_position_warns_at_the_caller()
         hdlc.HdlcFrameReader(False, True)
 
     assert record[0].filename == __file__
+
+
+def test_protection_of_a_frame_is_described_from_its_payload() -> None:
+    raw = frames.hdlc_frame(frames.LLC + frames.general_glo_ciphering())
+    (frame,) = hdlc.HdlcFrameReader(use_octet_stuffing=False).read(raw)
+
+    described = frame.describe_protection()
+
+    assert described is not None
+    assert described.manufacturer_id == "SYS"  # the system title is "SYSTITLE"
+
+
+def test_a_frame_that_is_not_protected_has_no_protection_to_describe() -> None:
+    raw = frames.hdlc_frame(frames.data_notification(frames.double_long_unsigned(1)))
+    (frame,) = hdlc.HdlcFrameReader(use_octet_stuffing=False).read(raw)
+
+    assert frame.describe_protection() is None
+
+
+def test_a_message_without_payload_has_no_protection_to_describe() -> None:
+    assert DlmsMessage(b"").describe_protection() is None
+
+
+def test_protection_of_a_dlms_message_is_described_from_it() -> None:
+    described = DlmsMessage(frames.general_glo_ciphering()).describe_protection()
+
+    assert described is not None
+    assert described.manufacturer_id == "SYS"
