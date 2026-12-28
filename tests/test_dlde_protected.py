@@ -158,9 +158,11 @@ def test_protection_of_encrypted_readout_with_a_first_line_not_ascii() -> None:
 def test_plain_readout_whose_data_looks_like_an_apdu_has_no_protection() -> None:
     # Not encrypted content (no empty line and system title of no octets), so the
     # data is not read as an APDU, whatever its first octets
-    raw = f"/{IDENT}\r\n".encode() + b"\xdb\x08SYSTITLE\x05\x20\0\0\0\x01\r\n!0000\r\n"
+    raw = f"/{IDENT}\r\n".encode() + b"\xdb\x08SYSTITLE\x07\x20\0\0\0\x01\r\n!0000\r\n"
     readout = DataReadout(raw)
     assert not readout.is_protected
+    # The data lines, CR LF included, are an APDU han.protection describes
+    assert protection.describe_protection(readout.payload) is not None
 
     assert readout.describe_protection() is None
 

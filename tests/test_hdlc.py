@@ -1611,12 +1611,21 @@ def test_protection_of_a_frame_is_described_from_its_payload() -> None:
 def test_a_frame_that_is_not_protected_has_no_protection_to_describe() -> None:
     raw = frames.hdlc_frame(frames.data_notification(frames.double_long_unsigned(1)))
     (frame,) = hdlc.HdlcFrameReader(use_octet_stuffing=False).read(raw)
+    assert frame.payload
 
     assert frame.describe_protection() is None
 
 
-def test_a_message_without_payload_has_no_protection_to_describe() -> None:
-    assert DlmsMessage(b"").describe_protection() is None
+@pytest.mark.parametrize("payload", [None, b""], ids=["None", "empty"])
+def test_a_message_without_payload_has_no_protection_to_describe(
+    payload: bytes | None,
+) -> None:
+    class Message(DlmsMessage):
+        @property
+        def payload(self) -> bytes | None:
+            return payload
+
+    assert Message(b"").describe_protection() is None
 
 
 def test_protection_of_a_dlms_message_is_described_from_it() -> None:
