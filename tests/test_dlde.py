@@ -1465,13 +1465,18 @@ def test_reader_gives_p1_readout_with_x25_checksum() -> None:
     assert readout.is_valid
 
 
+def _body(readout: bytes) -> bytes:
+    """Return the readout up to and including "!", which the checksum covers."""
+    return readout[: readout.rindex(b"!") + 1]
+
+
 def _with_end(readout: bytes, checksum: str) -> bytes:
-    return readout[: readout.rindex(b"!") + 1] + checksum.encode() + b"\r\n"
+    return _body(readout) + checksum.encode() + b"\r\n"
 
 
 def test_p1_readout_with_other_orders_of_the_checksums_is_not_valid() -> None:
     raw = frames.p1_readout_x25("EGM5SM310", STOEN_LINES)
-    body = raw[: raw.rindex(b"!") + 1]
+    body = _body(raw)
     x25, arc = frames.crc16_x25(body), frames.crc16_arc(body)
 
     for checksum in (
@@ -1486,13 +1491,25 @@ def test_wrong_checksum_reason_names_both_checksums() -> None:
     raw = frames.p1_readout_x25("EGM5SM310", STOEN_LINES)
     readout = DataReadout(_with_end(raw, "0000"))
 
-    body = raw[: raw.rindex(b"!") + 1]
+    body = _body(raw)
     arc, x25 = frames.crc16_arc(body), frames.crc16_x25(body)
 
     assert readout._invalid_reason() == (
         f"CRC-16/ARC is {arc:04X} and CRC-16/X-25 low byte first is "
         f"{x25 & 0xFF:02X}{x25 >> 8:02X}, end line has 0000"
     )
+
+
+def test_x25_is_not_computed_when_the_arc_checksum_matches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Most meters send CRC-16/ARC: they pay for one checksum only
+    def not_called(data: bytes) -> int:
+        raise AssertionError(data)
+
+    monkeypatch.setattr(dlde, "crc16_x25", not_called)
+
+    assert DataReadout(frames.p1_readout("EGM5SM310", STOEN_LINES)).is_valid
 
 
 def test_p1_readout_with_arc_checksum_is_still_valid() -> None:

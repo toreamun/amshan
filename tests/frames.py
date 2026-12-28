@@ -288,7 +288,11 @@ def p1_protected_readout(
 
 
 def crc16_x25(data: bytes) -> int:
-    """CRC-16/X-25: reflected polynomial 0x1021, initial value and final XOR 0xFFFF."""
+    """CRC-16/X-25: reflected polynomial 0x1021, initial value and final XOR 0xFFFF.
+
+    Bit by bit, apart from han.fastframecheck, so that the readouts the tests build
+    do not take their checksum from the code under test.
+    """
     crc = 0xFFFF
     for byte in data:
         crc ^= byte

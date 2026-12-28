@@ -60,6 +60,7 @@ import math
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Context, Decimal, localcontext
+from functools import cached_property
 from re import Pattern
 from re import compile as regex_compile
 from typing import cast
@@ -307,8 +308,6 @@ class DataReadout(MeterMessageBase):
                 "Readout must have an end line starting with '!' character."
             )
 
-        self._calculated_crc = self._calculate_crc16_arc()
-        self._calculated_crc_x25 = self._calculate_crc16_x25()
         self._ident: Ident | None = None
 
     def __len__(self) -> int:
@@ -367,10 +366,10 @@ class DataReadout(MeterMessageBase):
         if expected_checksum is None and self._protected_pos is not None:
             # As the meters that encrypt send it, and the content is not text to check
             return "encrypted content without CRC"
-        if expected_checksum is not None and expected_checksum not in (
-            self._calculated_crc,
-            self._calculated_crc_x25,
-        ):
+        # CRC-16/X-25 only when CRC-16/ARC does not match, as most meters send ARC
+        if expected_checksum in (None, self._calculated_crc):
+            return None
+        if expected_checksum != self._calculated_crc_x25:
             return (
                 f"CRC-16/ARC is {self._calculated_crc:04X} and CRC-16/X-25 low byte "
                 f"first is {self._calculated_crc_x25:04X}, end line has "
@@ -438,13 +437,18 @@ class DataReadout(MeterMessageBase):
         """Return the “official” string representation."""
         return str(self)
 
-    def _calculate_crc16_arc(self) -> int:
+    @property
+    def _checked_bytes(self) -> bytes:
+        """Return the readout from "/" up to and including "!", which the CRC covers."""
+        return self._readout[0 : self._end_pos + 1]
+
+    @cached_property
+    def _calculated_crc(self) -> int:
         # CRC16 over the readout from "/" up to and including "!", least significant
         # bit first and without XOR in or out (DSMR P1 4.2.2, 5.2). This is the
         # algorithm known as CRC-16/ARC.
-        buf = self._readout[0 : self._end_pos + 1]
         crc = 0x0000
-        for byte in buf:
+        for byte in self._checked_bytes:
             crc ^= byte
             for _ in range(8):
                 if crc & 0x01:
@@ -454,11 +458,12 @@ class DataReadout(MeterMessageBase):
                     crc >>= 1
         return crc
 
-    def _calculate_crc16_x25(self) -> int:
+    @cached_property
+    def _calculated_crc_x25(self) -> int:
         # CRC-16/X-25 over the same bytes, as the end line shows it: low byte first.
         # Elgama GAMA 350 meters of a Polish grid operator send it instead of
         # CRC-16/ARC.
-        crc = crc16_x25(self._readout[0 : self._end_pos + 1])
+        crc = crc16_x25(self._checked_bytes)
         return (crc & 0xFF) << 8 | crc >> 8
 
 
