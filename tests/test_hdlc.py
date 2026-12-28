@@ -1293,6 +1293,11 @@ def test_crc16_x25_matches_the_crc_catalogue() -> None:
     assert crc16_x25(b"123456789") == 0x906E
 
 
+def test_checksum_of_more_bytes_than_the_data_has_is_an_error() -> None:
+    with pytest.raises(IndexError):
+        FastFrameCheckSequence16.compute_checksum(b"abc", 0, 10)
+
+
 def test_fcs_of_a_part_of_the_data_is_the_crc16_x25_of_that_part() -> None:
     data = b"xx123456789yy"
 

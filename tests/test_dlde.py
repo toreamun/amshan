@@ -19,6 +19,7 @@ from han.dlde import (
     parse_p1_readout,
     parse_p1_readout_content,
 )
+from han.fastframecheck import crc16_x25
 from tests import frames
 
 IDENT = b"/LGF5E360\r\n"
@@ -1510,6 +1511,37 @@ def test_x25_is_not_computed_when_the_arc_checksum_matches(
     monkeypatch.setattr(dlde, "crc16_x25", not_called)
 
     assert DataReadout(frames.p1_readout("EGM5SM310", STOEN_LINES)).is_valid
+
+
+def test_x25_is_computed_once_per_readout(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[bytes] = []
+
+    def counted(data: bytes) -> int:
+        calls.append(bytes(data))
+        return crc16_x25(data)
+
+    monkeypatch.setattr(dlde, "crc16_x25", counted)
+    readout = DataReadout(frames.p1_readout_x25("EGM5SM310", STOEN_LINES))
+
+    assert readout.is_valid
+    assert readout.is_valid
+    assert len(calls) == 1
+
+
+def test_no_checksum_is_computed_for_a_readout_without_crc(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def not_called(data: bytes) -> int:
+        raise AssertionError(data)
+
+    monkeypatch.setattr(dlde, "crc16_x25", not_called)
+    monkeypatch.setattr(
+        DataReadout, "_calculated_crc", property(lambda _: not_called(b""))
+    )
+
+    assert DataReadout(
+        _with_end(frames.p1_readout("EGM5SM310", STOEN_LINES), "")
+    ).is_valid
 
 
 def test_p1_readout_with_arc_checksum_is_still_valid() -> None:
