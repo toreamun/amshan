@@ -80,10 +80,11 @@ class FastFrameCheckSequence16:
 
     @staticmethod
     def compute_checksum(data: bytes, start: int, length: int) -> int:
-        """Compute the checksum of length bytes from start: IndexError if fewer."""
-        if start + length > len(data):
-            raise IndexError(start + length)
-        return crc16_x25(memoryview(data)[start : start + length])
+        """Compute the checksum of data[start] to data[start + length - 1], indexed."""
+        if start >= 0 and start + length <= len(data):
+            return crc16_x25(memoryview(data)[start : start + length])
+        # As indexing gives them: from the end for a negative index, else IndexError
+        return crc16_x25(bytes(data[i] for i in range(start, start + length)))
 
 
 def crc16_x25(data: bytes | bytearray | memoryview) -> int:
