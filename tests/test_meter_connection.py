@@ -1601,3 +1601,46 @@ async def test_a_connection_given_to_the_manager_is_closed_by_close_before_the_l
 
     await ended(asyncio.create_task(manager.connect_loop()))
     assert connections.calls == 0
+
+
+async def test_a_connection_given_to_the_manager_already_lost_is_replaced() -> None:
+    connections = FakeConnections()
+    transport, protocol = open_connection()
+    protocol.connection_lost(None)
+    manager = ConnectionManager(connections.factory, connection=(transport, protocol))  # type: ignore[arg-type]
+    loop_task = asyncio.create_task(manager.connect_loop())
+
+    await connections.wait_connected()
+    assert connections.calls == 1
+
+    manager.close()
+    await ended(loop_task)
+
+
+async def test_a_loop_started_again_after_a_cancel_does_not_use_the_given_connection_again() -> (
+    None
+):
+    connections = FakeConnections()
+    transport, protocol = open_connection()
+    manager = ConnectionManager(connections.factory, connection=(transport, protocol))  # type: ignore[arg-type]
+    loop_task = asyncio.create_task(manager.connect_loop())
+    await asyncio.sleep(0)
+    loop_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await loop_task
+    assert transport.closed == 1
+
+    # Started again while the given connection is still closing
+    loop_task = asyncio.create_task(manager.connect_loop())
+    await connections.wait_connected()
+    assert connections.calls == 1
+
+    # The given connection is still waited for, with the new one
+    manager.close()
+    await ended(loop_task)
+    waiting = asyncio.create_task(manager.wait_closed())
+    await asyncio.sleep(0)
+    assert not waiting.done()
+    connections.protocols[-1].connection_lost(None)
+    transport.release.set()
+    await asyncio.wait_for(waiting, 1)
