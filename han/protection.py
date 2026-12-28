@@ -157,9 +157,10 @@ class ProtectionInfo:
 
     The fields of the security control octet are None for protection without it.
     manufacturer_id is the first 3 octets of the system title, when they are letters
-    (KAM, KFM, LGZ). supported tells whether this version of han reads the
-    protection, whatever the keys. Fields may be added; making one is not part of the
-    API.
+    (KAM, KFM, LGZ); for an encrypted P1 readout, whose system title has no octets,
+    DataReadout.describe_protection() takes it from the identification line.
+    supported tells whether this version of han reads the protection, whatever the
+    keys. Fields may be added; making one is not part of the API.
     """
 
     method: ProtectionMethod

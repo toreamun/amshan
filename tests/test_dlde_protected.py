@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 from collections.abc import Callable
 from datetime import datetime
@@ -121,6 +122,36 @@ def test_payload_of_encrypted_readout_is_its_general_glo_ciphering_apdu() -> Non
     assert described.authenticated
     assert described.encrypted
     assert described.supported
+
+
+def test_protection_of_encrypted_readout_names_the_manufacturer_of_its_first_line() -> (
+    None
+):
+    # The system title is empty, so the identification line tells the manufacturer
+    readout = DataReadout(_readout())
+
+    described = readout.describe_protection()
+
+    from_payload = protection.describe_protection(readout.payload)
+    assert from_payload is not None
+    assert from_payload.manufacturer_id is None
+    assert described == dataclasses.replace(from_payload, manufacturer_id="EGM")
+
+
+def test_protection_of_encrypted_readout_without_a_readable_first_line() -> None:
+    # Letters are needed for the manufacturer; the CRC is not looked at
+    raw = _readout().replace(f"/{IDENT}".encode(), b"/1235G35", 1)
+
+    described = DataReadout(raw).describe_protection()
+
+    assert described is not None
+    assert described.manufacturer_id is None
+
+
+def test_plain_readout_has_no_protection_to_describe() -> None:
+    assert (
+        DataReadout(frames.p1_readout_x25(IDENT, LINES)).describe_protection() is None
+    )
 
 
 def test_payload_of_encrypted_readout_is_unprotected_to_its_data_lines() -> None:

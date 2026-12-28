@@ -60,7 +60,7 @@ from __future__ import annotations
 
 import logging
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from decimal import Context, Decimal, localcontext
 from functools import cached_property
@@ -337,6 +337,26 @@ class DataReadout(MeterMessageBase):
         parse_p1_readout and decode_p1_readout without content raise ValueError.
         """
         return self._protected_pos is not None
+
+    def describe_protection(self) -> protection.ProtectionInfo | None:
+        """
+        Return how the readout is protected, or None if it is not (see is_protected).
+
+        As han.protection.describe_protection() of payload, with the manufacturer from
+        the identification line, as the system title of these readouts has no octets.
+        manufacturer_id is None when the identification line cannot be read. Raise
+        MalformedProtectionError if the content is not protected as it says.
+        """
+        if self._protected_pos is None:
+            return None
+        described = protection.describe_protection(self.payload)
+        if described is None or described.manufacturer_id is not None:
+            return described
+        try:
+            manufacturer_id = self.identification_line.manufacturer_id
+        except ValueError:
+            return described
+        return replace(described, manufacturer_id=manufacturer_id)
 
     @property
     def is_valid(self) -> bool:
