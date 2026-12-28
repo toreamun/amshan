@@ -124,9 +124,7 @@ def test_payload_of_encrypted_readout_is_its_general_glo_ciphering_apdu() -> Non
     assert described.supported
 
 
-def test_protection_of_encrypted_readout_names_the_manufacturer_of_its_first_line() -> (
-    None
-):
+def test_protection_of_encrypted_readout_names_manufacturer_from_ident() -> None:
     # The system title is empty, so the identification line tells the manufacturer
     readout = DataReadout(_readout())
 
@@ -164,7 +162,7 @@ def test_protection_of_content_too_short_for_its_tag_is_malformed() -> None:
         readout.describe_protection()
 
 
-def test_content_whose_length_does_not_end_at_the_end_line_has_no_protection() -> None:
+def test_content_whose_length_misses_the_end_line_has_no_protection() -> None:
     # Read as text, as the constructor says, and not as encrypted content
     readout = DataReadout(_with_length_one_short(_readout()))
 
