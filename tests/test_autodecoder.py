@@ -1738,6 +1738,17 @@ def test_encrypted_apdu_with_an_llc_header_inside_is_decoded() -> None:
 
 
 @needs_cryptography
+def test_encrypted_apdu_with_a_system_title_of_no_octets_is_decoded() -> None:
+    # As the encrypted P1 readouts of Stoen have it, but an APDU, which the decoders
+    # read after an LLC header
+    payload = frames.LLC + frames.ciphered(KAMSTRUP_LIST[3:], system_title=b"")
+
+    decoded = AutoDecoder(security_keys=_keys()).decode_message_payload(payload)
+
+    assert decoded == AutoDecoder().decode_message_payload(KAMSTRUP_LIST)
+
+
+@needs_cryptography
 def test_message_that_is_not_encrypted_is_decoded_also_with_keys() -> None:
     decoder = AutoDecoder(security_keys=_keys())
 

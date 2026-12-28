@@ -6,8 +6,9 @@ general-glo-ciphering APDU (tag 0xDB; DLMS UA Green Book Ed. 11, 9.2.7.2.4)::
     DB  08 <system title>  <length>  <security control> <invocation counter> <body>
 
 The system title is 8 octets, the first 3 of them the manufacturer (KAM for Kamstrup,
-KFM for Kaifa, LGZ for Landis+Gyr). The length is A-XDR: one octet below 128, else
-0x80 + the number of octets that follow.
+KFM for Kaifa, LGZ for Landis+Gyr), or none (00 in place of 08), as in the encrypted
+P1 readouts of Elgama and Kaifa meters of Stoen (Poland). The length is A-XDR: one
+octet below 128, else 0x80 + the number of octets that follow.
 
 The security control octet (Green Book Ed. 11, table 45) has the security suite in
 bits 0-3, authentication in bit 4, encryption in bit 5, the key set in bit 6 (0 for the
@@ -16,7 +17,8 @@ with AES-GCM-128, suite 2 with AES-GCM-256 (table 27). Suites 0 and 1 are read, 
 either key set: the key set only says which global key the meter used, and the key
 given is used. Suite 2, the reserved suites and compression are refused.
 
-The initialization vector is the system title and the invocation counter. An
+The initialization vector is the system title (8 zero octets when it has none) and the
+invocation counter. An
 authenticated APDU ends with a tag of 12 octets, over the security control octet, the
 authentication key and the text: the ciphertext when encrypted, else the APDU itself.
 An APDU that is only encrypted has no tag. Without the authentication key the tag is
@@ -282,10 +284,13 @@ def _parse(apdu: bytes) -> _Parsed:
     if len(apdu) < 2:  # noqa: PLR2004 - tag and title length
         msg = "The APDU ends before its system title"
         raise MalformedProtectionError(msg)
-    if apdu[1] != _SYSTEM_TITLE_LENGTH:
-        msg = f"A system title of {apdu[1]} octets, not {_SYSTEM_TITLE_LENGTH}"
+    title_length = apdu[1]
+    if title_length not in (0, _SYSTEM_TITLE_LENGTH):
+        msg = (
+            f"A system title of {title_length} octets, not 0 or {_SYSTEM_TITLE_LENGTH}"
+        )
         raise MalformedProtectionError(msg)
-    position = 2 + _SYSTEM_TITLE_LENGTH
+    position = 2 + title_length
     system_title = bytes(apdu[2:position])
     length, position = _axdr_length(apdu, position)
     content = apdu[position:]
@@ -318,7 +323,8 @@ def _parse(apdu: bytes) -> _Parsed:
         compressed=bool(security_control & _SC_COMPRESSED),
         supported=not_read is None,
     )
-    return _Parsed(protection, security_control, system_title + counter, body, not_read)
+    iv_title = system_title or bytes(_SYSTEM_TITLE_LENGTH)
+    return _Parsed(protection, security_control, iv_title + counter, body, not_read)
 
 
 def _not_read(security_control: int) -> str | None:
@@ -333,7 +339,7 @@ def _not_read(security_control: int) -> str | None:
     return None
 
 
-def _axdr_length(data: bytes, position: int) -> tuple[int, int]:
+def _axdr_length(data: bytes | bytearray, position: int) -> tuple[int, int]:
     """Return an A-XDR length at position, and the position after it."""
     if position >= len(data):
         msg = "The APDU ends before its length"

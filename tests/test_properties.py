@@ -113,7 +113,20 @@ def test_hdlc_reader_never_raises_on_noise(
 p1_noise = st.lists(
     st.one_of(
         st.sampled_from(
-            [b"/", b"!", b"\r\n", b"\n", b"LGF5E360", b"1-0:1.7.0(", b"*kW)"]
+            [
+                b"/",
+                b"!",
+                b"\r\n",
+                b"\n",
+                b"LGF5E360",
+                b"1-0:1.7.0(",
+                b"*kW)",
+                # The start of encrypted content after an empty line
+                b"\x00",
+                b"\x00\x82",
+                b"\x00\x81\x10",
+                b"\x00\x83\x00\x00",
+            ]
         ),
         st.binary(max_size=8),
     ),
