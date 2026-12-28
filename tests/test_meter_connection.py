@@ -1642,3 +1642,32 @@ async def test_a_loop_started_again_after_a_cancel_does_not_use_it_again() -> No
     connections.protocols[-1].connection_lost(None)
     transport.release.set()
     await asyncio.wait_for(waiting, 1)
+
+
+async def test_close_ends_a_loop_that_reads_the_given_connection() -> None:
+    connections, transport, _, manager = given_connection()
+    loop_task = asyncio.create_task(manager.connect_loop())
+    await asyncio.sleep(0)
+
+    manager.close()
+
+    await ended(loop_task)
+    assert transport.closed == 1
+    assert connections.calls == 0
+
+
+async def test_losing_the_given_connection_counts_in_the_circuit_breaker(
+    sleeps: list[float],
+) -> None:
+    connections, _, protocol, manager = given_connection()
+    loop_task = asyncio.create_task(manager.connect_loop())
+    await asyncio.sleep(0)
+
+    # Lost, and the next one soon after: the second loss waits before reconnecting
+    protocol.connection_lost(None)
+    (await connections.wait_connected()).connection_lost(None)
+    await connections.wait_connected()
+
+    assert sleeps == [manager.connection_lost_back_off_sleep_sec]
+    manager.close()
+    await ended(loop_task)

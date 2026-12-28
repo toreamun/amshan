@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import importlib
 import pkgutil
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -34,3 +37,21 @@ def test_all_names_exist_are_sorted_and_not_deprecated(name: str) -> None:
 def test_every_field_name_is_public() -> None:
     fields = {name for name in vars(obis_map) if name.startswith("FIELD_")}
     assert fields <= set(obis_map.__all__)
+
+
+def test_han_is_imported_without_cryptography() -> None:
+    """Only decrypting needs cryptography: han.common imports han.protection."""
+    blocker = (
+        "import sys\n"
+        "class Block:\n"
+        "    def find_spec(self, name, path=None, target=None):\n"
+        "        if name.partition('.')[0] == 'cryptography':\n"
+        "            raise ModuleNotFoundError(name)\n"
+        "sys.meta_path.insert(0, Block())\n"
+        "import han.autodecoder, han.common, han.dlde, han.hdlc, han.meter_connection\n"
+    )
+    subprocess.run(  # noqa: S603 - the code run is the fixed text above
+        [sys.executable, "-c", blocker],
+        check=True,
+        cwd=Path(__file__).parent.parent,
+    )

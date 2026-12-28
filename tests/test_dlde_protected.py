@@ -146,6 +146,25 @@ def test_protection_of_encrypted_readout_without_a_readable_first_line() -> None
     assert described.manufacturer_id is None
 
 
+def test_protection_of_encrypted_readout_with_a_first_line_not_ascii() -> None:
+    raw = _readout().replace(f"/{IDENT}".encode(), b"/EGM5G\xe95", 1)
+
+    described = DataReadout(raw).describe_protection()
+
+    assert described is not None
+    assert described.manufacturer_id is None
+
+
+def test_plain_readout_whose_data_looks_like_an_apdu_has_no_protection() -> None:
+    # Not encrypted content (no empty line and system title of no octets), so the
+    # data is not read as an APDU, whatever its first octets
+    raw = f"/{IDENT}\r\n".encode() + b"\xdb\x08SYSTITLE\x05\x20\0\0\0\x01\r\n!0000\r\n"
+    readout = DataReadout(raw)
+    assert not readout.is_protected
+
+    assert readout.describe_protection() is None
+
+
 def test_plain_readout_has_no_protection_to_describe() -> None:
     assert (
         DataReadout(frames.p1_readout_x25(IDENT, LINES)).describe_protection() is None
