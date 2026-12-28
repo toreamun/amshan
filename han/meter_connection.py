@@ -403,11 +403,16 @@ class ConnectionManager:
     def __init__(
         self,
         connection_factory: AsyncConnectionFactory,
+        *,
+        connection: MeterTransportProtocol | None = None,
     ) -> None:
         """
         Initialize class.
 
         :param connection_factory: A coroutine function that returns a Transport and SmartMeterProtocol tuple.
+        :param connection: A connection already open, such as one a setup opened to
+            check the port. connect_loop() reads it before it calls the factory, and
+            close() closes it also when the loop has not run.
         """
         if not inspect.iscoroutinefunction(connection_factory):
             raise ValueError(
@@ -417,7 +422,7 @@ class ConnectionManager:
             )
 
         self._connection_factory: AsyncConnectionFactory = connection_factory
-        self._connection: MeterTransportProtocol | None = None
+        self._connection: MeterTransportProtocol | None = connection
 
         # Set by close(), for good: a closed manager does not connect again. And whether
         # close() cancelled the loop's task to end it; it does not when the factory
@@ -524,7 +529,9 @@ class ConnectionManager:
         self._loop_done.clear()
         try:
             while True:
-                await self._try_connect()
+                # A connection given to the manager is read before the factory is called
+                if self._connection is None:
+                    await self._try_connect()
                 if self._closed:
                     # close() was called by the factory, or the factory went on after
                     # the cancel of close(); if close() cancelled, that cancel is spent.
