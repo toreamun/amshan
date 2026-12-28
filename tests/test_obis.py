@@ -7,7 +7,14 @@ from collections import Counter
 import pytest
 
 from han import obis
-from han.obis import OBIS_CODES, Obis, ObisUnit, RegisterCategory, _to_obis_tuple
+from han.obis import (
+    OBIS_CODES,
+    Obis,
+    ObisInfo,
+    ObisUnit,
+    RegisterCategory,
+    _to_obis_tuple,
+)
 from han.obis_map import (
     FIELD_METER_DATETIME,
     FIELD_METER_ID,
@@ -157,6 +164,12 @@ def test_each_code_has_one_name_and_one_entry() -> None:
     assert [code for code, count in entries.items() if count > 1] == []
 
 
+def _info(code: str) -> ObisInfo:
+    """Return the one entry of OBIS_CODES with the groups C.D.E code."""
+    (info,) = [x for x in OBIS_CODES if x.code.to_group_cde_str() == code]
+    return info
+
+
 @pytest.mark.parametrize(
     ("code", "unit", "phase"),
     [
@@ -175,7 +188,7 @@ def test_each_code_has_one_name_and_one_entry() -> None:
 def test_unit_and_phase_of_obis_codes(
     code: str, unit: ObisUnit | None, phase: int | None
 ) -> None:
-    (info,) = [x for x in OBIS_CODES if x.code.to_group_cde_str() == code]
+    info = _info(code)
 
     assert (info.unit, info.phase) == (unit, phase)
 
@@ -196,6 +209,6 @@ def test_unit_and_phase_of_obis_codes(
 def test_category_and_unit_of_p1_codes(
     code: str, category: RegisterCategory, unit: ObisUnit
 ) -> None:
-    (info,) = [x for x in OBIS_CODES if x.code.to_group_cde_str() == code]
+    info = _info(code)
 
     assert (info.category, info.unit) == (category, unit)
