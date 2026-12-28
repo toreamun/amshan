@@ -1544,6 +1544,35 @@ def test_no_checksum_is_computed_for_a_readout_without_crc(
     ).is_valid
 
 
+@pytest.mark.parametrize(
+    ("raw", "computed"),
+    [
+        (frames.p1_readout("EGM5SM310", STOEN_LINES), 1),
+        (frames.p1_readout_x25("EGM5SM310", STOEN_LINES), 2),
+    ],
+    ids=["arc", "x25"],
+)
+def test_checksums_are_computed_when_asked_for_and_once(
+    monkeypatch: pytest.MonkeyPatch, raw: bytes, computed: int
+) -> None:
+    # Each checksum reads the bytes it covers once
+    reads: list[int] = []
+    covered = vars(DataReadout)["_checked_bytes"].fget
+
+    def counted(readout: DataReadout) -> bytes:
+        reads.append(1)
+        return bytes(covered(readout))
+
+    monkeypatch.setattr(DataReadout, "_checked_bytes", property(counted))
+    readout = DataReadout(raw)
+    assert reads == []
+
+    assert readout.is_valid
+    assert readout.is_valid
+    assert readout._invalid_reason() is None
+    assert len(reads) == computed
+
+
 def test_p1_readout_with_arc_checksum_is_still_valid() -> None:
     readout = DataReadout(frames.p1_readout("EGM5SM310", STOEN_LINES))
 
@@ -1561,10 +1590,12 @@ def test_reader_starts_again_at_a_readout_with_x25_checksum_after_a_cut_one() ->
 
 
 @pytest.mark.xfail(
-    reason="The checksum is read with int(), which also takes a sign", strict=True
+    reason="The checksum is read with int(), which also takes a sign or 0x",
+    strict=True,
 )
-def test_checksum_with_a_sign_is_not_valid() -> None:
+@pytest.mark.parametrize("prefix", ["+", "0x"])
+def test_checksum_with_a_sign_or_prefix_is_not_valid(prefix: str) -> None:
     raw = frames.p1_readout_x25("EGM5SM310", STOEN_LINES)
     checksum = raw[raw.rindex(b"!") + 1 :].strip().decode()
 
-    assert not DataReadout(_with_end(raw, "+" + checksum)).is_valid
+    assert not DataReadout(_with_end(raw, prefix + checksum)).is_valid

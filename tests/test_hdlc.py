@@ -1293,9 +1293,25 @@ def test_crc16_x25_matches_the_crc_catalogue() -> None:
     assert crc16_x25(b"123456789") == 0x906E
 
 
-def test_checksum_of_more_bytes_than_the_data_has_is_an_error() -> None:
+@pytest.mark.parametrize(("start", "length"), [(0, 10), (2, 2), (-4, 1)])
+def test_checksum_of_more_bytes_than_the_data_has_is_an_error(
+    start: int, length: int
+) -> None:
     with pytest.raises(IndexError):
-        FastFrameCheckSequence16.compute_checksum(b"abc", 0, 10)
+        FastFrameCheckSequence16.compute_checksum(b"abc", start, length)
+
+
+# The bytes data[start], data[start + 1] ... as indexing gives them
+@pytest.mark.parametrize(
+    ("start", "length", "covered"),
+    [(1, 2, b"bc"), (0, 3, b"abc"), (-1, 2, b"ca"), (4, 0, b""), (-9, 0, b"")],
+)
+def test_checksum_covers_the_bytes_from_start(
+    start: int, length: int, covered: bytes
+) -> None:
+    assert FastFrameCheckSequence16.compute_checksum(
+        b"abc", start, length
+    ) == crc16_x25(covered)
 
 
 def test_fcs_of_a_part_of_the_data_is_the_crc16_x25_of_that_part() -> None:
